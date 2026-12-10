@@ -74,6 +74,20 @@ test('the three team tools are offered to Bot sessions', async (t) => {
   }
 })
 
+test('the board and the journal stay out of a worker Bot tool list', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  // Hidden, not merely refused: a Bot that may not use them must not pay for them in
+  // every request's tool schema.
+  const worker = bus.rt.hiddenSessionTools(WORKER_SESSION)
+  const chief = bus.rt.hiddenSessionTools(CHIEF_SESSION)
+  assert.equal(worker.has('team_board'), true)
+  assert.equal(worker.has('team_events'), true)
+  assert.equal(worker.has('team_report_work'), false)
+  assert.equal(chief.has('team_board'), false)
+  assert.equal(chief.has('team_events'), false)
+})
+
 test('a non Main Bot is refused with a readable reason', async (t) => {
   const bus = await start()
   t.after(bus.stop)
@@ -119,8 +133,9 @@ test('team_events pages forward with nextSince', async (t) => {
   assert.equal(rest.events[0].bot, 'Worker')
   const filtered = JSON.parse(await bus.run('team_events', { kind: 'work.started' }, CHIEF))
   assert.deepEqual(filtered.events.map(event => event.kind), ['work.started'])
-  // The parameter schema refuses an unknown kind before the tool body runs.
-  await assert.rejects(bus.run('team_events', { kind: 'nope' }, CHIEF), /must be one of/)
+  // The kind list is checked in the body, not by an enum in the schema: the enum would cost
+  // every request that carries this tool.
+  assert.match(await bus.run('team_events', { kind: 'nope' }, CHIEF), /Unknown event kind/)
   assert.match(await bus.run('team_events', { bot: 'Nobody' }, CHIEF), /No Bot named/)
 })
 
@@ -134,13 +149,13 @@ test('team_report_work records the report and restarts the check-in window', asy
   const reply = await bus.run('team_report_work', {
     work_ref: work.workId,
     status: 'blocked',
-    note: 'waiting on the API key',
-    blocker: 'the user has not sent it',
+    note: 'waiting on the API key the user has not sent',
   }, WORKER)
   assert.match(reply, /as blocked/)
   const guard = bus.rt.coordDb.getWorkGuard(work.workId)
   assert.equal(guard.reportStatus, 'blocked')
-  assert.equal(guard.reportBlocker, 'the user has not sent it')
+  // One line carries the blocker when the report is blocked.
+  assert.equal(guard.reportBlocker, 'waiting on the API key the user has not sent')
   const reported = bus.rt.coordDb.listTeamEvents({ kind: 'work.reported' })
   assert.equal(reported.length, 1)
   assert.equal(reported[0].payload.status, 'blocked')
