@@ -278,6 +278,90 @@ function mapReady(row) {
   }
 }
 
+function mapTeamEvent(row) {
+  if (!row) return undefined
+  return {
+    seq: row.seq,
+    at: row.at,
+    kind: row.kind,
+    botId: row.bot_id,
+    workId: row.work_id,
+    workRef: row.work_ref,
+    fromStatus: row.from_status,
+    toStatus: row.to_status,
+    payload: fromJson(row.payload_json),
+    delivered: row.delivered === 1,
+    deliveredAt: row.delivered_at,
+  }
+}
+
+function mapWorkGuard(row) {
+  if (!row) return undefined
+  return {
+    workId: row.work_id,
+    botId: row.bot_id,
+    seenStatus: row.seen_status,
+    eventSeq: row.event_seq,
+    progressKey: row.progress_key,
+    progressAt: row.progress_at,
+    nudges: row.nudges,
+    lastNudgeAt: row.last_nudge_at,
+    escalatedAt: row.escalated_at,
+    orphanedAt: row.orphaned_at,
+    notifiedAt: row.notified_at,
+    reportedAt: row.reported_at,
+    reportStatus: row.report_status,
+    reportNote: row.report_note,
+    reportBlocker: row.report_blocker,
+    updatedAt: row.updated_at,
+  }
+}
+
+// The team event bus: an append-only journal of `works` transitions, plus one guard row per
+// work holding the event cursor, the wall-clock progress watermark and the nudge counters.
+// Additive only: no existing table changes shape and SCHEMA_VERSION stays put (an older
+// database picks these up through the additive block inside openCoordinationDb).
+export const TEAM_EVENTS_SQL = `
+CREATE TABLE IF NOT EXISTS team_events (
+  seq INTEGER PRIMARY KEY AUTOINCREMENT,
+  at INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  bot_id TEXT,
+  work_id TEXT,
+  work_ref TEXT,
+  from_status TEXT,
+  to_status TEXT,
+  payload_json TEXT,
+  delivered INTEGER NOT NULL DEFAULT 0 CHECK (delivered IN (0, 1)),
+  delivered_at INTEGER,
+  dedup_key TEXT NOT NULL UNIQUE
+);
+
+CREATE INDEX IF NOT EXISTS idx_team_events_work ON team_events (work_id, seq);
+CREATE INDEX IF NOT EXISTS idx_team_events_kind ON team_events (kind, seq);
+CREATE INDEX IF NOT EXISTS idx_team_events_pending ON team_events (seq) WHERE delivered = 0;
+CREATE INDEX IF NOT EXISTS idx_team_events_at ON team_events (at);
+
+CREATE TABLE IF NOT EXISTS team_work_guard (
+  work_id TEXT PRIMARY KEY,
+  bot_id TEXT,
+  seen_status TEXT,
+  event_seq INTEGER NOT NULL DEFAULT 0,
+  progress_key TEXT,
+  progress_at INTEGER,
+  nudges INTEGER NOT NULL DEFAULT 0,
+  last_nudge_at INTEGER,
+  escalated_at INTEGER,
+  orphaned_at INTEGER,
+  notified_at INTEGER,
+  reported_at INTEGER,
+  report_status TEXT,
+  report_note TEXT,
+  report_blocker TEXT,
+  updated_at INTEGER NOT NULL
+);
+`;
+
 const SCHEMA_SQL = `
 CREATE TABLE IF NOT EXISTS works (
   work_id TEXT PRIMARY KEY,
@@ -443,7 +527,8 @@ CREATE TABLE IF NOT EXISTS ready (
 
 CREATE INDEX IF NOT EXISTS idx_ready_dispatch ON ready (priority_rank ASC, enqueued_at ASC, work_id ASC);
 CREATE INDEX IF NOT EXISTS idx_ready_bot_dispatch ON ready (bot_id, priority_rank ASC, enqueued_at ASC, work_id ASC);
-`
+
+${TEAM_EVENTS_SQL}`
 
 export function openCoordinationDb({
   path: explicitPath,
@@ -823,6 +908,16 @@ export function openCoordinationDb({
                 )
             `)
           })
+        }
+        // The team event bus adds two tables, never a column: an already-initialized v4
+        // database gains them here, on its first writable open, without a SCHEMA_VERSION
+        // bump — a bump would make every read-only opener refuse this file until the
+        // writable host happened to upgrade it.
+        const teamEventTables = new Set(conn.prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name IN ('team_events', 'team_work_guard')",
+        ).all().map(row => row.name))
+        if (teamEventTables.size < 2) {
+          schemaTransaction(() => { conn.exec(TEAM_EVENTS_SQL) })
         }
         if (!inMemory && targetJournalMode === 'DELETE') {
           // On Windows, DELETE rollback journal avoids lingering NTFS WAL/SHM locks
@@ -4985,6 +5080,198 @@ export function openCoordinationDb({
     const ready = peekReady({ botId, limit: 1000 })
     return { works, calls, waits, ready }
   }
+  // --- team event bus: journal + one guard row per work -----------------------------
+  // Every write here pairs a guard update with the events it produced, inside one
+  // transaction, so the per-work event cursor (`event_seq`) can never commit without its
+  // events or the other way round.
+
+  function appendTeamEvent({ at, kind, botId, workId, workRef, fromStatus, toStatus, payload, dedupKey }) {
+    ensureWritable()
+    nonEmptyString(kind, 'kind')
+    nonEmptyString(dedupKey, 'dedupKey')
+    const ts = at ?? now()
+    return transaction(() => {
+      const info = db.prepare(`
+        INSERT OR IGNORE INTO team_events (
+          at, kind, bot_id, work_id, work_ref, from_status, to_status, payload_json,
+          delivered, delivered_at, dedup_key
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 0, NULL, ?)
+      `).run(
+        ts,
+        kind,
+        toSql(botId),
+        toSql(workId),
+        toSql(workRef),
+        toSql(fromStatus),
+        toSql(toStatus),
+        toJson(payload),
+        dedupKey,
+      )
+      const event = mapTeamEvent(db.prepare('SELECT * FROM team_events WHERE dedup_key = ?').get(dedupKey))
+      return { inserted: info.changes === 1, event }
+    })
+  }
+
+  function getWorkGuard(workId) {
+    ensureOpen()
+    nonEmptyString(workId, 'workId')
+    return mapWorkGuard(prepareCached('SELECT * FROM team_work_guard WHERE work_id = ?').get(workId))
+  }
+
+  // Whole-row upsert: the caller reads the guard, decides, then writes it back inside the
+  // same transaction that appends the events, so a crash cannot half-apply a transition.
+  function putWorkGuard({ workId, botId, seenStatus, eventSeq = 0, progressKey, progressAt, nudges = 0, lastNudgeAt, escalatedAt, orphanedAt, notifiedAt, reportedAt, reportStatus, reportNote, reportBlocker, updatedAt }) {
+    ensureWritable()
+    nonEmptyString(workId, 'workId')
+    return transaction(() => {
+      db.prepare(`
+        INSERT INTO team_work_guard (
+          work_id, bot_id, seen_status, event_seq, progress_key, progress_at,
+          nudges, last_nudge_at, escalated_at, orphaned_at, notified_at,
+          reported_at, report_status, report_note, report_blocker, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(work_id) DO UPDATE SET
+          bot_id = excluded.bot_id,
+          seen_status = excluded.seen_status,
+          event_seq = excluded.event_seq,
+          progress_key = excluded.progress_key,
+          progress_at = excluded.progress_at,
+          nudges = excluded.nudges,
+          last_nudge_at = excluded.last_nudge_at,
+          escalated_at = excluded.escalated_at,
+          orphaned_at = excluded.orphaned_at,
+          notified_at = excluded.notified_at,
+          reported_at = excluded.reported_at,
+          report_status = excluded.report_status,
+          report_note = excluded.report_note,
+          report_blocker = excluded.report_blocker,
+          updated_at = excluded.updated_at
+      `).run(
+        workId,
+        toSql(botId),
+        toSql(seenStatus),
+        Math.max(0, Math.trunc(Number(eventSeq) || 0)),
+        toSql(progressKey),
+        toSql(progressAt),
+        Math.max(0, Math.trunc(Number(nudges) || 0)),
+        toSql(lastNudgeAt),
+        toSql(escalatedAt),
+        toSql(orphanedAt),
+        toSql(notifiedAt),
+        toSql(reportedAt),
+        toSql(reportStatus),
+        toSql(reportNote),
+        toSql(reportBlocker),
+        updatedAt ?? now(),
+      )
+      return mapWorkGuard(prepareCached('SELECT * FROM team_work_guard WHERE work_id = ?').get(workId))
+    })
+  }
+
+  function listWorkGuards({ workIds, limit = 500 } = {}) {
+    ensureOpen()
+    if (Array.isArray(workIds) && workIds.length === 0) return []
+    const where = []
+    const args = []
+    if (Array.isArray(workIds)) {
+      where.push(`work_id IN (${workIds.map(() => '?').join(', ')})`)
+      args.push(...workIds)
+    }
+    const bounded = typeof limit === 'number' && Number.isFinite(limit)
+    const sql = `SELECT * FROM team_work_guard${where.length > 0 ? ` WHERE ${where.join(' AND ')}` : ''}${bounded ? ' ORDER BY updated_at DESC LIMIT ?' : ''}`
+    if (bounded) args.push(Math.max(1, Math.trunc(limit)))
+    return prepareCached(sql).all(...args).map(mapWorkGuard)
+  }
+
+  function listTeamEvents({ since = 0, kind, botId, workId, limit = 200 } = {}) {
+    ensureOpen()
+    const where = ['seq > ?']
+    const args = [Math.max(0, Math.trunc(Number(since) || 0))]
+    if (kind !== undefined) { where.push('kind = ?'); args.push(kind) }
+    if (botId !== undefined) { where.push('bot_id = ?'); args.push(botId) }
+    if (workId !== undefined) { where.push('work_id = ?'); args.push(workId) }
+    const bounded = Math.min(1000, Math.max(1, Math.trunc(Number(limit) || 200)))
+    args.push(bounded)
+    return prepareCached(`SELECT * FROM team_events WHERE ${where.join(' AND ')} ORDER BY seq ASC LIMIT ?`)
+      .all(...args)
+      .map(mapTeamEvent)
+  }
+
+  function listUndeliveredTeamEvents({ limit = 50 } = {}) {
+    ensureOpen()
+    const bounded = Math.min(500, Math.max(1, Math.trunc(Number(limit) || 50)))
+    return prepareCached('SELECT * FROM team_events WHERE delivered = 0 ORDER BY seq ASC LIMIT ?')
+      .all(bounded)
+      .map(mapTeamEvent)
+  }
+
+  function markTeamEventDelivered(seq, at) {
+    ensureWritable()
+    return db.prepare('UPDATE team_events SET delivered = 1, delivered_at = ? WHERE seq = ? AND delivered = 0')
+      .run(at ?? now(), seq).changes === 1
+  }
+
+  // A guard row only exists for a work the bus has seen, so this join is bounded by the
+  // number of works that were live at some point — never by the whole `works` history.
+  function settledWorksWithLiveGuard({ limit = 200 } = {}) {
+    ensureOpen()
+    const bounded = Math.min(500, Math.max(1, Math.trunc(Number(limit) || 200)))
+    return prepareCached(`
+      SELECT w.work_id, w.work_ref, w.bot_id, w.status, w.finished_at, w.result_summary,
+             g.seen_status, g.event_seq
+      FROM team_work_guard g JOIN works w ON w.work_id = g.work_id
+      WHERE w.status IN ('done', 'failed', 'stopped')
+        AND COALESCE(g.seen_status, '') NOT IN ('done', 'failed', 'stopped')
+      LIMIT ?
+    `).all(bounded).map(row => ({
+      workId: row.work_id,
+      workRef: row.work_ref,
+      botId: row.bot_id,
+      status: row.status,
+      finishedAt: row.finished_at,
+      resultSummary: row.result_summary,
+      seenStatus: row.seen_status,
+      eventSeq: row.event_seq,
+    }))
+  }
+
+  function deleteWorkGuards(workIds) {
+    if (!Array.isArray(workIds) || workIds.length === 0) return 0
+    ensureWritable()
+    return transaction(() => prepareCached(
+      `DELETE FROM team_work_guard WHERE work_id IN (${workIds.map(() => '?').join(', ')})`,
+    ).run(...workIds).changes)
+  }
+
+  // Only delivered rows are pruned, so an undelivered event is never lost to retention.
+  function pruneTeamEvents({ before, maxRows = 5000 } = {}) {
+    ensureWritable()
+    const capped = Math.max(0, Math.trunc(Number(maxRows) || 0))
+    return transaction(() => {
+      let removed = 0
+      if (Number.isFinite(before)) {
+        removed += db.prepare('DELETE FROM team_events WHERE delivered = 1 AND at < ?').run(Math.trunc(before)).changes
+      }
+      if (capped > 0) {
+        removed += db.prepare(`
+          DELETE FROM team_events
+          WHERE delivered = 1
+            AND seq <= (SELECT seq FROM team_events ORDER BY seq DESC LIMIT 1 OFFSET ?)
+        `).run(capped).changes
+      }
+      return removed
+    })
+  }
+
+  // Works rows are never deleted, so this only catches guard rows left by a database that
+  // was restored or edited by hand. Runs from the bus's hourly prune.
+  function pruneTeamGuards() {
+    ensureWritable()
+    return transaction(() => db.prepare(
+      'DELETE FROM team_work_guard WHERE work_id NOT IN (SELECT work_id FROM works)',
+    ).run().changes)
+  }
+
   function schemaVersion() {
     ensureOpen()
     return db.prepare('PRAGMA user_version').get()?.user_version ?? 0
@@ -5066,6 +5353,17 @@ export function openCoordinationDb({
     listWaits,
     findUserQuestionWaitsByCard,
     getSnapshot,
+    appendTeamEvent,
+    getWorkGuard,
+    putWorkGuard,
+    listWorkGuards,
+    listTeamEvents,
+    listUndeliveredTeamEvents,
+    markTeamEventDelivered,
+    settledWorksWithLiveGuard,
+    deleteWorkGuards,
+    pruneTeamEvents,
+    pruneTeamGuards,
   }
 }
 
