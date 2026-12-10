@@ -27,19 +27,22 @@ Chief 能消费的事件，也没有任何机制在 `running` 长时间不动时
 
 ### 2.1 插在哪里
 
-`ds-bot/index.js:102` 的 `MODULES` 数组里，插在 **`feed` 与 `fonts` 之间**：
+`ds-bot/index.js:103` 的 `MODULES` 数组里，插在 **`schedules` 与 `browser` 之间**
+（实现阶段修正：`browser.js` 必须是最后一个 push `rt.teamTools` 的模块，
+`install.test.js:360` 断言 `rt.teamTools.at(-1).name === 'read_browser'`，所以事件总线要排在
+`browser` 之前；`rt.publishFeed` 是运行期才用，install 早于 `feed` 没有影响）：
 
 ```js
 // ds-bot/index.js:102（现状，只列相关片段）
 ..., jobs, workspacePanel, engineSettings, messageFeedback, cloudAuth, phone, im, externalApi,
 channel, remote, officeSkills, goalSkills, maintenanceSkills, manualSkills, localAgents]
 ```
-→ 改成 `..., sessionControls, feed, teamEvents, fonts, sessionFollow, ...`
+→ 改成 `..., learning, schedules, teamEvents, browser, browserPlugins, ...`
 
-理由（按 `for (const module of MODULES) module.install(rt)` 的顺序，`ds-bot/index.js:129`）：
-`rt.feedTap`/`rt.publishFeed` 由 `feed.js` 在 `feed.js:181`/`feed.js:197` 赋值，事件总线要发
-`team.event`，所以必须排在 `feed` **之后**；排在其后所有模块之前可以保证它的
-`ctx.effect` 名字在 `install.test.js` 的快照里紧跟 `'effect ds-bot: live feed'`（见 §11.4）。
+理由（按 `for (const module of MODULES) module.install(rt)` 的顺序，`ds-bot/index.js:130`）：
+`rt.feedTap`/`rt.publishFeed` 由 `feed.js` 在 `feed.js:181`/`feed.js:197` 赋值，事件总线只在
+tick/投递里用它（运行期，不是 install 期），所以 install 顺序不必晚于 `feed`；
+而 `rt.teamTools` 的 push 顺序决定工具列表顺序，必须排在 `browser` **之前**（见 §11.4）。
 
 ### 2.2 依赖的 `rt.*` 是否就绪（全部按 install 顺序更早）
 
@@ -95,17 +98,22 @@ CREATE INDEX IF NOT EXISTS idx_team_events_pending ON team_events (seq) WHERE de
 CREATE INDEX IF NOT EXISTS idx_team_events_at ON team_events (at);
 
 CREATE TABLE IF NOT EXISTS team_work_guard (
-  work_id       TEXT PRIMARY KEY,
-  bot_id        TEXT,
-  seen_status   TEXT,
-  event_seq     INTEGER NOT NULL DEFAULT 0,
-  progress_key  TEXT,
-  progress_at   INTEGER,
-  nudges        INTEGER NOT NULL DEFAULT 0,
-  last_nudge_at INTEGER,
-  escalated_at  INTEGER,
-  orphaned_at   INTEGER,
-  updated_at    INTEGER NOT NULL
+  work_id        TEXT PRIMARY KEY,
+  bot_id         TEXT,
+  seen_status    TEXT,
+  event_seq      INTEGER NOT NULL DEFAULT 0,
+  progress_key   TEXT,
+  progress_at    INTEGER,
+  nudges         INTEGER NOT NULL DEFAULT 0,
+  last_nudge_at  INTEGER,
+  escalated_at   INTEGER,
+  orphaned_at    INTEGER,
+  notified_at    INTEGER,   -- needs_verification 只通知一次
+  reported_at    INTEGER,   -- team_report_work 最近一次汇报
+  report_status  TEXT,
+  report_note    TEXT,
+  report_blocker TEXT,
+  updated_at     INTEGER NOT NULL
 );
 ```
 
@@ -143,13 +151,15 @@ if (teamEventTables.size < 2) {
 
 | 函数 | 语义 |
 |---|---|
-| `appendTeamEvent({ at, kind, botId, workId, workRef, fromStatus, toStatus, payload, dedupKey })` | `INSERT OR IGNORE`，返回 `{ inserted, event }` |
+| `appendTeamEvent({ at, kind, botId, workId, workRef, fromStatus, toStatus, payload, dedupKey })` | `INSERT OR IGNORE`，返回 `{ inserted, event }`；与 `putWorkGuard` 由调用方包在同一个 `transaction()` 里 |
 | `listTeamEvents({ since = 0, kind, botId, workId, limit = 200 })` | `seq ASC`，动态 WHERE（照 `listWorks` `coordination-db.js:4846-4867` 的写法） |
-| `claimUndeliveredTeamEvents({ limit = 50 })` | `WHERE delivered = 0 ORDER BY seq ASC` |
+| `listUndeliveredTeamEvents({ limit = 50 })` | `WHERE delivered = 0 ORDER BY seq ASC` |
 | `markTeamEventDelivered(seq, at)` | `UPDATE ... SET delivered = 1, delivered_at = ? WHERE seq = ? AND delivered = 0` |
-| `getWorkGuard(workId)` / `putWorkGuard(row)` / `listWorkGuards({ workIds })` | 守卫表读写，`putWorkGuard` 整行 upsert |
+| `getWorkGuard(workId)` / `putWorkGuard(row)` / `listWorkGuards({ workIds, limit })` | 守卫表读写，`putWorkGuard` 整行 upsert |
 | `settledWorksWithLiveGuard({ limit = 200 })` | 补算"停机期间落定"的事件，SQL 见 §4.4 |
 | `pruneTeamEvents({ before, maxRows })` | 只删 `delivered = 1` 的老行 |
+| `pruneTeamGuards()` | 删掉 `works` 里已不存在的守卫行（手工改库/恢复后才会出现） |
+| `deleteWorkGuards(workIds)` | 批量删守卫，供测试与手工修复用 |
 
 `mapTeamEvent(row)` / `mapWorkGuard(row)` 照 `mapWork`（`coordination-db.js:150`）的
 snake_case → camelCase 写法，放在 `mapReady`（`coordination-db.js:268`）之后。
@@ -245,11 +255,16 @@ const sig = [
   entry?.texts?.length ?? -1,                         // turns.js:859
 ].join(':')
 ```
-`sig` 变了 ⇒ `progress_at = now`。`toolCount` 覆盖模型侧的每一个工具调用，`texts.length`
-覆盖流式长回复，`updated_at`/`activeTurn` 覆盖 DB 侧动作——三个来源合起来才敢说"10 分钟没进展"。
+**实现口径**（确认人 Phase 1 §2 的有效信号清单）：`progress_key` 只用
+`revision`、`active_turn`、`updated_at`、`reported_at` 四项——即
+"team_report_work 调用 / revision 变化 / active_turn 变化 / 状态迁移（会刷新 `updated_at`）"。
+`markWorkWorked` 是空函数，不算信号；单轮里的工具调用不从这里观察。
+签名变了才写库：停滞期间一个写都没有，所以不需要额外的落盘节流。
+第一次看到某个 work 时 `progress_at` 取它自己的 `claimed_at`（而不是"现在"），
+否则启动时已经在跑的 work 会被白送 10 分钟。
 
-为避免每 tick 都写库：`progress_at` 只在内存签名变化时先记内存，**落盘节流 60s**
-（`PROGRESS_PERSIST_MS`）；重启最多丢 60s 精度。
+**等人不算停滞**：`rt.waitsForApproval(sid)` 为真时（审批卡、用户提问），
+每 60s 把 `progress_at` 推到现在（`HOLD_REFRESH_MS`），不产生任何 nudge。
 
 ### 5.2 状态机（严格照确认人给的档位）
 
@@ -265,6 +280,7 @@ A. status !== 'running' → 只更新 seen_status、清 orphaned_at；nudges / l
                             （重派后的新 running 沿用旧计数："每单最多 2 次"按 work 累计，不按轮次）
 B. status === 'running':
    B1. sig 变了 → progress_at = now（不动 nudges、不动 last_nudge_at：动了就得从头再等 10 分钟）
+       审批/用户提问挂起中 → 每 60s 把 progress_at 推到现在，不计停滞
    B2. 孤儿判定（硬信号，先判）。以下为"是孤儿"：
         rt.hasActiveWorkClaim(work.workId) === false
         && 对 sid ∈ {work.sessionId, rt.resolveLogicalSession(work.logicalAddress)}：
@@ -290,8 +306,12 @@ B. status === 'running':
                       + 第二次 nudge + 推给 Main Bot，nudges=2
        nudges >= 2  → 什么都不做（不再叫、不杀、不重派）
 
-升级（'work.escalated'）每单最多一条：守卫 escalated_at 非空就不再升级，payload.reason 记首次原因。
-nudge 每单最多 NUDGE_LIMIT 条。两者都不动 works 行。
+升级（'work.escalated'）**每段 running 最多一条**：`escalated_at` 非空就不再升级，payload.reason
+记首次原因；work 一旦离开 `running`，`escalated_at` 清空，下次再跑重新给一次预算
+（前台/群作业会长期在 running 与 idle 之间来回，不清空就永远只有第一次能被升级）。
+nudge 按 work 累计，最多 `NUDGE_LIMIT` 条，重派不清零。
+孤儿升级要等 `ORPHAN_GRACE_MS`（60s）——先给唤醒一次机会，再判"叫不醒"。
+两者都不动 `works` 行。
 ```
 
 ### 5.3 nudge 发什么、发给谁（按 work 种类分档）
@@ -366,12 +386,28 @@ work 插一条 `kind='result'` 的 inbox 行（`coordination-db.js:3417-3449`）
 **第二次唤醒同一个 caller**，会在它的会话里多出噪音——所以 terminal 事件只进
 `team_events` + `team.event` feed + `team_board()`。
 
-**needs_verification / paused 也不推给 caller**：被挂起的子单不会阻塞父单
+**needs_verification 推一次**（确认人 Phase 1 口径 ②）：它不会自己再动，需要有人拍板，
+所以 `work.needs_verification` 事件投一次 `work_alert` 给 **caller**，没有 caller 时给 Main Bot；
+守卫的 `notified_at` 保证每段挂起只投一次（离开该状态后清空）。它不会阻塞父单
 （`blockingRequiredWaitsFor` 把 `paused`/`needs_verification`/`stopping` 排除，
-`coordination-db.js:1066-1080`；`settleWork` 同口径注释 `:3465-3470`），父单本来就不等它；
-界面上它已经出现在 `live.work.paused`（`channel.js:342-378`）。只进事件 + feed。
-只有 `needs_verification` 持续超过 `STALL_MS` 才升级给 Main Bot（`work.escalated`,
-`reason='needs_verification_held'`）。
+`coordination-db.js:1066-1080`；`settleWork` 同口径注释 `:3465-3470`）。
+
+**paused 视为停滞证据**：转入 `paused` 且 `pause_reason='no_progress'` 时补一条
+`work.escalated`（`reason='paused_no_progress'`），推给 caller/Main Bot 一次。
+
+### 6.3 投递目标与退避（实现口径）
+
+| 事件 | 收件人 | 说明 |
+|---|---|---|
+| `work.stalled`（nudge） | 该 work 的 Bot（`toId=botId`，`sessionId/logicalAddress` 指向 work 会话） | 只对 `kind='task'` 发；前台/群只记事件不发消息（payload `nudged:false`） |
+| `work.orphaned` | 该 work 的 Bot | 同上，只对 `kind='task'` |
+| `work.escalated` | caller（`calls.caller_bot_id`）→ 再补 Main Bot（`state.mainBotIds[0]`） | 去重、跳过卡住的 Bot 自己；一个都没有就只记事件 |
+| `work.needs_verification` | 同上 | 每段挂起一次 |
+
+投递失败：`delivered=0` 留给下一 tick 重投，`idempotencyKey` 固定为 `dedup_key`（升级再加 `:<toId>`）；
+同一事件最多试 2 次（`DELIVERY_ATTEMPTS`），仍失败就标记已处理并 `rt.warn`——**不阻塞 tick**。
+`work.orphaned` 是例外：唤醒投递失败时同一 tick 立刻补 `work.escalated`
+（`reason='orphaned_wake_failed'`）。
 
 ### 6.3 feed
 
@@ -529,7 +565,10 @@ paused 的单不再是 `running`，本设计随即停止计时）。
 
 ### 11.4 `ctx.calls` 快照会锁死插入位置
 `install.test.js:58` 是全量 `deepEqual`。新模块只要注册 `ctx.effect` 就必须改这一行——
-反过来说，这行改在哪里，就证明了模块插在哪里。
+反过来说，这行改在哪里，就证明了模块插在哪里。实现时它落在 `'on agent/created'` 与
+`'on agent/status'` 之间（`learning` 的监听之后、`browser` 的监听之前）。
+另外 `install.test.js:360` 还锁了 `rt.teamTools.at(-1) === 'read_browser'`，这是模块必须排在
+`browser` 之前的硬约束（见 §2.1）。
 
 ### 11.5 本仓没有 `dev` 的本地引用
 `remote.origin.fetch` 原本只镜像 `refs/heads/main`，`git branch -r` 看不到 `dev`；
