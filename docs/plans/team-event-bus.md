@@ -671,10 +671,89 @@ progress advanced: 665020 ms
 即报告把 `progress_at` 推到报告时刻（下一轮 10 分钟从这里重新起算），并留下一条
 `work.reported` 事件——计时器真的被重置，不是只在单测里。
 
-### 12.5 未验
+### 12.5 第 2 次 nudge 与 20 分钟升级（task）
 
-- `foreground` 的 `stalled(nudged:false) + escalated`：需要一条**存活 10 分钟以上的前台 turn**。
-  本轮 Chief 的前台 work 在那段 slow turn 里并未进入 `running`（前台 work 只在真正派发时算 running），
-  所以 bench 里没造出来；该分支由 `test/team-events.test.js`「a foreground work is escalated
-  without any message to its chat」覆盖。
-- 第 2 次 nudge（20 分钟）与升级：需要再等 10 分钟，本轮未跑到。
+同一 bench 里让 Writer 接一单 `慢慢做 1300`（W3），从 running 起算跑满 20 分钟。时间线
+（UTC；本地 +08:00）：
+
+| 时刻 | 事件 |
+|---|---|
+| 10:39:31.125 | W3 claimed |
+| 10:39:31.479 | `work.started`（title `慢慢做 1300`） |
+| 10:44:32.940 | mock 收到静默流的第 1 次重试（同一 prompt） |
+| 10:49:32.617 | `work.stalled` 第 1 次，`idleForMs 600040`，`delivered_at 10:49:33.755` |
+| 10:49:32–34 | DSH 对静默流重试一次后截断 turn：web.log `Stopping repeated stream-stall timeout retries for session-8ee9… after 1 retry (turn 3, step 1, silent 300490ms)`；work 被重新置 running，写入落在 10:49:34.144，守卫 `progress_at` 随之为 10:49:34.565 |
+| 10:54:33.621 | 下一次 prompt 带上第 1 条 check-in（mock 日志） |
+| 10:59:35.454 | `work.stalled` 第 2 次，`idleForMs 600889`（距 progress 锚 600.889s、距第 1 次 nudge 602.837s）；同一毫秒 `work.escalated`，`reason stalled_twice`；两条 `delivered_at` 10:59:35.597 / 10:59:35.636 |
+| 10:59:56 | 取证窗口结束：无第 3 条 stalled/escalated；W3 仍是 running（未杀、未重派） |
+| 11:04:34.615 | mock 流最终超时，W3 `failed`（`TIMEOUT: DeepSeek Messages stream idle timeout`）；守卫离开 running，`escalated_at` 清空，`nudges` 仍为 2 |
+
+事件 JSON（`team_events` 原样）：
+
+```json
+{"seq":11,"kind":"work.stalled","work_ref":"W3","payload":{"nudgeIndex":1,"idleForMs":600040,"botId":"session-8ee9…"},"delivered":1}
+{"seq":15,"kind":"work.stalled","work_ref":"W3","payload":{"nudgeIndex":2,"idleForMs":600889,"botId":"session-8ee9…"},"delivered":1}
+{"seq":16,"kind":"work.escalated","work_ref":"W3","payload":{"reason":"stalled_twice","idleForMs":600889},"delivered":1}
+```
+
+守卫：`nudges=2`、`last_nudge_at=escalated_at=10:59:35.454`、`orphaned_at=null`。
+升级文本被 caller（Chief）读到（mock 日志 11:04:37.600）：
+`[Team check · work stalled twice] Work #W3 on Writer has not moved for 10 minutes after two check-ins.`
+
+**nudge 注入计数**：2 条 nudge 事件都 `delivered=1`。模型侧读到的是第 1 条——Writer 的 task
+会话 prompt 在 10:54:33.621、10:59:34.462、11:04:36.989、11:09:38.383 各带 1 段
+`[Work #W3 · a team check-in on this work · answer in one line]`（重试复用同一 prompt，
+所以第 1 条重复出现）；第 2 条投递后，会话正在跑长 turn，11:04:34 的流超时先让 work 失败，
+没等到下一次 prompt 读它。
+
+**要如实说明的一点**：mock 靠"延迟回复"维持活 turn，但 DSH 对静默流有 ~300s stall 超时，
+重试一次后 ~600s 截断（web.log 的 `silent 300490ms`）。所以第 10 分钟那次 turn 结束让
+work 重新置 running，事件总线把这次写回记为进展（`progress_at` 从 10:49:34.565 重新起算），
+第二个 10 分钟窗口因此从 10:49:34 数到 10:59:35。W3 的 `status` 全程是 running，没有
+done/failed/paused——这正是"持续 running 不汇报"；单 turn 的截断是 mock/DSH 的限制，
+不是总线行为。它也顺带验证了"进展重置窗口、nudge 计数不清零"（§8.2 同名用例）。
+
+### 12.6 foreground：只升级、不插消息
+
+按 W275 允许的方式**构造**一条 foreground work 行（`fg:session-75c8…`，`status='running'`，
+`claimed_at=10:39:33.106`），并在同一会话里放一条活 turn（mock 的
+`[Message from Chief]\n慢慢做 1300`，延迟回复；同样在 ~600s 被 DSH 截断）。目的是让
+`isOrphaned()` 看到 `rt.live` 里有 turn，从而走 stalled 分支而不是 orphaned。
+
+10:49:34.565（`idleForMs 601459`）：
+
+```json
+{"seq":12,"kind":"work.stalled","work_ref":null,"payload":{"nudgeIndex":0,"nudged":false,"idleForMs":601459,"botId":"session-75c8…"},"delivered":1}
+{"seq":13,"kind":"work.escalated","work_ref":null,"payload":{"reason":"stalled_unattended","idleForMs":601459},"delivered":1}
+```
+
+守卫：`nudges=0`、`escalated_at=10:49:34.565`、`orphaned_at=null`。
+
+- **没有 nudge**：Coder 会话的 mock prompt 里没有任何 `team check-in`；`work_nudge` 投递 0 条
+  （守卫 `nudges=0`）。`work.stalled` 带 `nudged:false`，`noticeFor` 直接返回不投递。
+- **升级到了 Chief**：`escalated` 的 `delivered_at=10:49:35.516`；Chief 的会话在
+  10:59:33.521 读到 `[Team check · work stalled unattended] Work #fg:session-75c8… on Coder
+  has not moved for 10 minutes and no longer moves on its own.`（mock 的并发节流让模型读取
+  晚了约 10 分钟；投递本身在升级时刻完成）。
+- **证据窗口之后**：Coder 的活 turn 在 ~10:54:34 被截断，这条构造行仍在 running，
+  于是 10:54:34.204 出现 `work.orphaned {"idleForMs":901098}`（`delivered=1`，但 foreground
+  不唤醒，所以没有消息）；`escalated_at` 已置位，没有第二条升级。这是构造行在活 turn
+  结束后的自然结果，列在这里避免误读。
+- 一个文案问题：foreground work 没有 `work_ref`，升级文本里出现原始 id
+  `Work #fg:session-…`。是否改成 "its own chat" 需要另开一单（本轮只取证，未改代码）。
+
+### 12.7 未验（更新）
+
+- **真实用户前台 turn**：bench 里用 `/api/bot send` 给 Bot 聊天窗口发消息不会把 foreground work
+  翻成 running（25 秒的慢 turn 期间 fg 一直 idle，`meta` 无 `directTurn`），所以 §12.6 的 fg 行
+  是构造的；真实用户 turn 走的是同一分支，单测已覆盖。具体原因未深挖（可能与 mini harness 的
+  `sessionController`/`session/event` 路径有关）。
+- **完全连续的 20 分钟 turn**：mock 的静默流活不过 ~600s（DSH stall 超时 + 1 次重试），
+  所以第 2 次 nudge 前 work 经历了一次截断→重新 running；第 2 条 nudge 的消息也在
+  11:04:34 的流超时前没被模型读走。若要在完全连续的 turn 上复跑，需要更长的 stall 超时
+  或真实模型。
+- **`room_work`** 的"只升级不插消息"仍未单独在 bench 复跑（单测
+  「a group work driven by its relay is never messaged either」覆盖）。
+
+取证脚本与原始记录（未入库）：`.work/w275-run.mjs`、`.work/w275-run.jsonl`、
+`.work/w275-evidence.json`。bench 已 stop，3096/8796 已释放，`.dsh-test-smoke` 已删。
