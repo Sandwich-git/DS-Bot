@@ -1,4 +1,4 @@
-﻿// The team event bus: an append-only journal of what happens to the team's works, plus a
+// The team event bus: an append-only journal of what happens to the team's works, plus a
 // liveness guard that speaks up when a running work stops moving.
 //
 // It only appends its own two tables and never settles, pauses, stops or requeues a work.
@@ -31,11 +31,12 @@ const STATUS_EVENT = new Map([
   ['stopped', 'work.stopped'],
 ])
 const RESUMABLE = new Set(['paused', 'needs_verification'])
+const TERMINAL_STATUSES = new Set(['done', 'failed', 'stopped'])
 
 const WORK_EVENT_KINDS = [
   'work.queued', 'work.started', 'work.resumed', 'work.waiting', 'work.paused',
   'work.needs_verification', 'work.done', 'work.failed', 'work.stopped',
-  'work.stalled', 'work.orphaned', 'work.escalated', 'work.reported',
+  'work.stalled', 'work.orphaned', 'work.escalated', 'work.recovered', 'work.reported',
 ]
 
 const nudgeText = workRef => `Work #${workRef}: nothing has moved on this work for 10 minutes. `
@@ -172,15 +173,45 @@ export function install(rt) {
     return at - anchor >= ORPHAN_GRACE_MS
   }
 
-  // Only real signals count: a new turn, a revise, any write to the work row, or an explicit
-  // team_report_work. `markWorkWorked` is a no-op, and tool calls inside one turn are not
-  // cheap to observe from here.
-  const progressKeyOf = (work, guard) => [
-    work.revision,
-    work.activeTurn ?? -1,
-    work.updatedAt,
-    guard.reportedAt ?? 0,
-  ].join(':')
+  const liveEntryOf = (work) => {
+    for (const sid of sessionIdsOf(work)) {
+      const entry = rt.live?.get?.(sid)
+      if (entry !== undefined) return entry
+    }
+    return undefined
+  }
+
+  // A tool that has started but not returned, a local-agent CLI still doing something, a
+  // background job or a subagent all mean real work is in flight: refresh the clock instead
+  // of reading that stretch as a stall. A bare live turn with no tool, job or subagent is
+  // NOT active execution, so a silent session still stalls.
+  const activelyExecuting = (work) => {
+    for (const sid of sessionIdsOf(work)) {
+      const entry = rt.live?.get?.(sid)
+      if (entry !== undefined && ((entry.calls?.size ?? 0) > 0 || entry.localDoing !== undefined)) return true
+      if ((rt.runningJobs?.(sid)?.length ?? 0) > 0) return true
+      if (rt.hasSubagents?.(sid) === true) return true
+    }
+    return false
+  }
+
+  // New activity is progress, not just a finished result: a new turn, a revise, any write
+  // to the work row, a tool starting or returning, output text, or an explicit
+  // team_report_work. `markWorkWorked` stays a no-op.
+  const progressKeyOf = (work, guard) => {
+    const entry = liveEntryOf(work)
+    return [
+      work.revision,
+      work.activeTurn ?? -1,
+      work.updatedAt,
+      guard.reportedAt ?? 0,
+      entry?.turn ?? -1,
+      entry?.toolCount ?? -1,
+      entry?.workToolCount ?? -1,
+      entry?.localSideEffectTools ?? -1,
+      entry?.texts?.length ?? -1,
+    ].join(':')
+  }
 
   function planWork(work, stored, at) {
     const guard = { ...(stored ?? emptyGuard(work, at)) }
@@ -205,6 +236,12 @@ export function install(rt) {
     if (guard.progressKey !== key) {
       guard.progressKey = key
       if (stored !== undefined) guard.progressAt = at
+      // Real progress undoes a stall: a work that moved again is not stuck, so the board
+      // stops showing it escalated and the next stall starts a fresh escalation budget.
+      if (guard.escalatedAt !== null) {
+        guard.escalatedAt = null
+        push('work.recovered', { payload: { reason: 'progress' } })
+      }
       changed = true
     }
     if (guard.progressAt === null || guard.progressAt === undefined) {
@@ -265,6 +302,14 @@ export function install(rt) {
     if (work.status === 'running') {
       if (waitingOnUser(work)) {
         if (at - (guard.progressAt ?? 0) > HOLD_REFRESH_MS) {
+          guard.progressAt = at
+          changed = true
+        }
+      } else if (activelyExecuting(work)) {
+        // A tool is in flight (a 12-minute build, a screenshot loop) or a job/subagent is
+        // live: keep the clock fresh so a long tool is never read as a stall. Throttled to
+        // one write per HOLD_REFRESH_MS while it keeps running.
+        if (at - (guard.progressAt ?? 0) >= HOLD_REFRESH_MS) {
           guard.progressAt = at
           changed = true
         }
@@ -563,7 +608,6 @@ export function install(rt) {
             notifiedAt: null,
           }
           db.transaction(() => {
-            db.putWorkGuard({ ...next, updatedAt: at })
             const result = db.appendTeamEvent({
               at,
               kind,
@@ -576,6 +620,9 @@ export function install(rt) {
               dedupKey: `${row.workId}:${next.eventSeq}`,
             })
             if (result.event !== undefined) appended.push(result.event)
+            // A settled work is done: drop its guard so the board and later ticks never
+            // resurrect it as stalled or escalated.
+            db.deleteWorkGuards([row.workId])
           })
         }
       } catch (error) {
@@ -624,19 +671,27 @@ export function install(rt) {
       const active = []
       const paused = []
       const counts = { running: 0, queued: 0, waiting: 0, paused: 0, needsVerification: 0, stalled: 0, orphaned: 0 }
+      const runningRoots = new Set()
       for (const work of works) {
         if (work.kind === 'foreground' && work.status === 'idle') continue
+        if (TERMINAL_STATUSES.has(work.status)) continue
         const guard = guards.get(work.workId)
         const caller = callerOf(db, work)
         const idleForMs = guard?.progressAt ? Math.max(0, at - guard.progressAt) : 0
         const stalled = work.status === 'running' && idleForMs >= STALL_MS
-        if (work.status === 'running') counts.running += 1
-        else if (work.status === 'queued') counts.queued += 1
+        if (work.status === 'running') {
+          // A work chain is one piece of work: several running rows under one root (a
+          // fan-out, or a stale row left running) are counted and listed once.
+          const root = work.rootWorkId ?? work.workId
+          if (runningRoots.has(root)) continue
+          runningRoots.add(root)
+          counts.running += 1
+          if (stalled) counts.stalled += 1
+          if (guard?.orphanedAt) counts.orphaned += 1
+        } else if (work.status === 'queued') counts.queued += 1
         else if (work.status === 'waiting') counts.waiting += 1
         else if (work.status === 'paused') counts.paused += 1
         else if (work.status === 'needs_verification') counts.needsVerification += 1
-        if (stalled) counts.stalled += 1
-        if (guard?.orphanedAt) counts.orphaned += 1
         const row = {
           workId: work.workId,
           ref: work.workRef ?? null,

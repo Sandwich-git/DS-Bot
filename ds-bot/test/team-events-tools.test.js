@@ -177,3 +177,52 @@ test('team_report_work refuses a work that belongs to another Bot', async (t) =>
   )
   assert.match(await bus.run('team_report_work', { work_ref: 'nope', status: 'working' }, CHIEF), /no work/i)
 })
+
+test('the board hides a settled work and its guard is dropped', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  const work = runningTask(bus.rt)
+  await bus.rt.teamEventBusTick()
+  bus.rt.coordDb.settleWork({ workId: work.workId, outcome: 'done', force: true, summary: 'ok' })
+  await bus.rt.teamEventBusTick()
+  const board = JSON.parse(await bus.run('team_board', {}, CHIEF))
+  assert.equal(board.active.some(row => row.workId === work.workId), false)
+  assert.equal(board.paused.some(row => row.workId === work.workId), false)
+  assert.equal(bus.rt.coordDb.getWorkGuard(work.workId), undefined)
+})
+
+test('the board counts a work chain once, not once per running row', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  const root = runningTask(bus.rt)
+  await bus.rt.teamEventBusTick()
+  // A sibling under the same root chain, also running.
+  const sibling = bus.rt.coordDb.createWork({ botId: 'worker', kind: 'task', status: 'queued', title: 'sibling', parentWorkId: root.workId })
+  bus.rt.coordDb.rebindSession(sibling.work.workId, 'sess-worker-2')
+  bus.rt.live.set('sess-worker-2', { turn: 1, toolCount: 0, texts: [] })
+  bus.rt.coordDb.claimReady({ workId: sibling.work.workId, owner: 'test' })
+  await bus.rt.teamEventBusTick()
+  const board = JSON.parse(await bus.run('team_board', {}, CHIEF))
+  assert.equal(board.counts.running, 1)
+  assert.equal(board.active.filter(row => row.status === 'running').length, 1)
+})
+
+test('a follow-up after a terminal parent delegates successfully, re-parented', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  const parent = bus.rt.coordDb.createWork({ botId: 'chief', kind: 'task', status: 'queued', title: 'done parent' })
+  bus.rt.coordDb.rebindSession(parent.work.workId, 'sess-parent')
+  bus.rt.coordDb.claimReady({ workId: parent.work.workId, owner: 'test' })
+  bus.rt.coordDb.settleWork({ workId: parent.work.workId, outcome: 'done', force: true, summary: 'ok' })
+  const opened = bus.rt.openCall({
+    workId: 'w-followup',
+    callerBotId: 'chief',
+    calleeBotId: 'worker',
+    parentWorkId: parent.work.workId,
+    title: 'follow-up task',
+  })
+  assert.equal(opened.workId, 'w-followup')
+  const child = bus.rt.coordDb.getWork('w-followup')
+  assert.ok(child !== undefined)
+  assert.notEqual(child.parentWorkId, parent.work.workId)
+})

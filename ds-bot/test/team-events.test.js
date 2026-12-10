@@ -310,3 +310,83 @@ test('the timer can be switched off while manual ticks keep working', async (t) 
   const manual = await bus.rt.teamEventBusTick()
   assert.equal(manual.events, 1)
 })
+
+test('an active turn with steady tool output for 16 minutes is never stalled', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  const work = runningTask(bus.rt)
+  await bus.rt.teamEventBusTick()
+  const entry = bus.rt.live.get('s1')
+  // A tool returns every two minutes: real, fresh activity inside one turn.
+  for (let step = 1; step <= 8; step += 1) {
+    bus.setAt(bus.now() + 2 * MINUTE)
+    entry.toolCount += 1
+    entry.workToolCount += 1
+    await bus.rt.teamEventBusTick()
+  }
+  assert.equal(bus.rt.coordDb.listTeamEvents({ kind: 'work.stalled' }).length, 0)
+  assert.ok(bus.progressAtOf(work.workId) > bus.now() - 2 * MINUTE, 'progress_at keeps moving')
+})
+
+test('a single long-running tool is heartbeated, not stalled', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  runningTask(bus.rt)
+  await bus.rt.teamEventBusTick()
+  const entry = bus.rt.live.get('s1')
+  // A 12-minute tool: no output, but the tool call is still in flight.
+  entry.calls = new Map([['c1', { name: 'run_code', args: '{}', seq: 1 }]])
+  for (let step = 1; step <= 13; step += 1) {
+    bus.setAt(bus.now() + MINUTE)
+    await bus.rt.teamEventBusTick()
+  }
+  assert.equal(bus.rt.coordDb.listTeamEvents({ kind: 'work.stalled' }).length, 0)
+})
+
+test('a live turn with no output or heartbeat for eleven minutes stalls', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  const work = runningTask(bus.rt)
+  await bus.rt.teamEventBusTick()
+  const anchor = bus.progressAtOf(work.workId)
+  bus.setAt(anchor + 11 * MINUTE)
+  await bus.rt.teamEventBusTick()
+  assert.equal(bus.rt.coordDb.listTeamEvents({ kind: 'work.stalled' }).length, 1)
+})
+
+test('a settled work produces no stall/escalation and its guard is dropped', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  const work = runningTask(bus.rt)
+  await bus.rt.teamEventBusTick()
+  assert.ok(bus.rt.coordDb.getWorkGuard(work.workId) !== undefined)
+  bus.rt.coordDb.settleWork({ workId: work.workId, outcome: 'done', force: true, summary: 'ok' })
+  await bus.rt.teamEventBusTick()
+  await bus.rt.teamEventBusTick()
+  await bus.rt.teamEventBusTick()
+  const kinds = bus.kinds()
+  assert.ok(kinds.includes('work.done'))
+  assert.equal(kinds.filter(kind => kind === 'work.stalled' || kind === 'work.escalated').length, 0)
+  assert.equal(bus.rt.coordDb.getWorkGuard(work.workId), undefined)
+})
+
+test('progress after a stall clears the escalation and records recovery', async (t) => {
+  const bus = await start()
+  t.after(bus.stop)
+  const created = bus.rt.coordDb.createWork({ botId: WORKER, kind: 'foreground', status: 'running', sessionId: 'fg1' })
+  bus.rt.live.set('fg1', { turn: 1, toolCount: 0, texts: [] })
+  await bus.rt.teamEventBusTick()
+  const anchor = bus.progressAtOf(created.work.workId)
+  bus.setAt(anchor + STALL)
+  await bus.rt.teamEventBusTick()
+  assert.ok(bus.rt.coordDb.getWorkGuard(created.work.workId).escalatedAt !== null)
+  assert.equal(bus.rt.coordDb.listTeamEvents({ kind: 'work.escalated' }).length, 1)
+  // A tool returns: real progress undoes the escalation.
+  const entry = bus.rt.live.get('fg1')
+  entry.toolCount += 1
+  bus.setAt(anchor + STALL + MINUTE)
+  await bus.rt.teamEventBusTick()
+  assert.equal(bus.rt.coordDb.getWorkGuard(created.work.workId).escalatedAt, null)
+  assert.equal(bus.rt.coordDb.listTeamEvents({ kind: 'work.recovered' }).length, 1)
+  assert.equal(bus.rt.coordDb.listTeamEvents({ kind: 'work.escalated' }).length, 1)
+})
