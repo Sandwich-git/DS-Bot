@@ -594,3 +594,87 @@ paused 的单不再是 `running`，本设计随即停止计时）。
 4. **保留期**：`team_events` 默认留 7 天或 5000 行（只删已投递的）。要更长就改常量。
 5. **文档名**：本轮按你给的 `docs/plans/team-event-bus.md`；上游 PR 时按仓规改成
    `2026-12-10-team-event-bus.md` 并补 `docs/plans/README.md` 索引行，可以吗？
+
+## 12. 运行时验证（真实 bench，2026-12-10）
+
+隔离环境：WSL2 Ubuntu 22.04 + 便携 Node v22.24.0 + mini harness（npm 上已构建的
+`@deepseek-ai/dsh@0.2.2-rc.5`，`/root/bench-harness`），bench 数据目录
+`.dsh-test-smoke` 软链到 `/root/bench-home`（ext4，能设 0600）；**从未接触用户运行的
+DS Bot 与 `~/.dsh`**。端口 web **3096** / mock **8796**，
+`CONTEXT_WINDOW=100000 CHECK_RATIO=0.45`，`MOCK_LOG_TOOLS=1 MOCK_LOG_CHARS=20000`。
+插件加载确认：`dsh web: http://127.0.0.1:3096/?token=…`，web.log 无
+`skipping profile bundle "ds-bot"`。
+
+### 12.1 工具面按角色分流
+
+同一 bench 里 21 个带团队工具的请求只落在两个会话上：
+
+```
+session 8ce7cbc0 -> ["team_board","team_events","team_report_work"]   # Chief（Main）
+session feb3d0f2 -> ["team_report_work"]                              # Writer（worker）
+```
+
+worker 调 `team_board` 得到 `The tool team_board is not in my tool list.`——
+不是"调用被拒"，是**根本没下发**（见 §7 与 `builtin-packs.js`）。
+
+### 12.2 一单真实派活：W2 的完整迁移
+
+`Chief → 转告 Writer: 早`（mock 已有命令 → `delegate_work`）。`team_events` 里该 work：
+
+```json
+{"seq":5,"kind":"work.queued","from_status":null,"to_status":"queued","work_ref":"W2","bot_id":"session-db03…"}
+{"seq":6,"kind":"work.started","from_status":"queued","to_status":"running","work_ref":"W2"}
+{"seq":8,"kind":"work.done","from_status":"running","to_status":"done","work_ref":"W2"}
+```
+
+字段齐全（work_id / work_ref / bot_id / from_status / to_status / at）。
+
+**终态不重复推**：caller 的 inbox 里引用 W2 的 `result` 行**恰好 1 条**
+（`dedup_key = call:c_6da63f4b…:result`），`calls` 行 `status=done, delivery_status=delivered`；
+同一 caller 的另一条 result 属于更早的 `create_bot` 流程，不是 W2 的重复推送。
+
+### 12.3 卡住：真 `work.stalled` + nudge
+
+让 Writer 接一单 `慢慢做 660`（mock 让回复延迟 660 秒，turn 全程存活），10.5 分钟时抓取：
+
+```json
+{"seq":16,"kind":"work.stalled","payload":{"nudgeIndex":1,"idleForMs":600357,"botId":"session-db03…"}}
+guard: {"work_id":"3bda21ae…","nudges":1,"progress_at":1796897921903,"orphaned_at":null}
+mock 日志里的催办请求：1 条（prompt 含 "[Work #W3 · a team check-in on this work …]"）
+升级请求：0 条（第 1 次 nudge 不升级，符合设计）
+```
+
+turn 存活、work running、进度 600s 不动 → 走的是 `work.stalled`（`orphaned_at` 为空，
+不是 orphaned），nudge 真的进了那个 work 的会话。
+
+同一轮里还验证了"running 但没人在跑"的分支：直接插一条 `status='running'` 且
+`claimed_at` 早 11 分钟的 task work，2 秒内得到
+
+```json
+{"kind":"work.orphaned","payload":{"idleForMs":660449,"botId":"session-db03…"}}
+```
+
+并投出 1 条唤醒（mock 日志同样看到 `team check-in`），与 §5.2 的 B2 一致。
+
+### 12.4 `team_report_work` 重置计时
+
+对上述孤儿探针（work_ref `W99`）从 worker 会话调用报告，前后守卫行：
+
+```json
+before: {"nudges":1,"progress_at":1796896616999,"reported_at":null}
+after : {"nudges":1,"progress_at":1796897282019,"reported_at":1796897282019,
+         "report_status":"working","report_note":"仍在外采数据"}
+progress advanced: 665020 ms
+事件: {"kind":"work.reported","payload":{"status":"working","note":"仍在外采数据","workRef":"W99"}}
+```
+
+即报告把 `progress_at` 推到报告时刻（下一轮 10 分钟从这里重新起算），并留下一条
+`work.reported` 事件——计时器真的被重置，不是只在单测里。
+
+### 12.5 未验
+
+- `foreground` 的 `stalled(nudged:false) + escalated`：需要一条**存活 10 分钟以上的前台 turn**。
+  本轮 Chief 的前台 work 在那段 slow turn 里并未进入 `running`（前台 work 只在真正派发时算 running），
+  所以 bench 里没造出来；该分支由 `test/team-events.test.js`「a foreground work is escalated
+  without any message to its chat」覆盖。
+- 第 2 次 nudge（20 分钟）与升级：需要再等 10 分钟，本轮未跑到。
