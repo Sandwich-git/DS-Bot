@@ -1089,6 +1089,20 @@ export function install(rt) {
   // work for the same `(callee, goal)` or overlapping claim keys BEFORE any child work exists:
   // the caller's content is merged as a revision into the existing execution (never re-executed,
   // never lost) for same-Bot duplicates, and the refusal names the existing executor.
+
+  // Walk up the causal chain to the nearest work that has not settled, so a follow-up after
+  // a finished parent is re-parented instead of refused.
+  const findLiveAncestor = (work) => {
+    let current = work
+    const seen = new Set()
+    while (current !== undefined && !seen.has(current.workId)) {
+      seen.add(current.workId)
+      if (!TERMINAL_STATUSES.has(current.status)) return current
+      current = current.parentWorkId ? rt.coordDb.getWork(current.parentWorkId) : undefined
+    }
+    return undefined
+  }
+
   function createCall({
     workId,
     callId,
@@ -1123,8 +1137,15 @@ export function install(rt) {
     const claimKeys = extractClaimKeys(String(title ?? ''))
 
     const outcome = rt.coordDb.transaction(() => {
-      const parent = (parentWorkId ? rt.coordDb.getWork(parentWorkId) : undefined)
-        ?? ensureForegroundWorkForBot(callerBotId)
+      let parent = parentWorkId ? rt.coordDb.getWork(parentWorkId) : undefined
+      if (parent !== undefined && TERMINAL_STATUSES.has(parent.status)) {
+        // A follow-up after the parent settled must not be refused for hanging off a
+        // finished work: attach it to the nearest live ancestor, or the caller's own
+        // foreground anchor, instead.
+        parent = findLiveAncestor(parent) ?? ensureForegroundWorkForBot(callerBotId)
+      } else if (parent === undefined) {
+        parent = ensureForegroundWorkForBot(callerBotId)
+      }
       if (parent === undefined) {
         throw new CoordinationError('coordination/not_found', `Parent work for caller ${callerBotId} not found`)
       }
