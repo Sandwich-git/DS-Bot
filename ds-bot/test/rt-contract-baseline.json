@@ -63,6 +63,8 @@
     "resolveBundleDir": "desktop Electron host bundle directory resolver in engine-settings.js",
     "runPluginCommand": "test command runner override in update.js",
     "schedulerReconcileIntervalMs": "test timing override in dsh-adapter.js",
+    "teamEventsNow": "test clock override in team-events.js",
+    "teamEventsTickMs": "test timing override in team-events.js",
     "schedulerRetryInitialMs": "test timing override in dsh-adapter.js",
     "schedulerRetryMaxMs": "test timing override in dsh-adapter.js",
     "shellDetectOptions": "test shell detection override in workspace-panel.js",

@@ -201,6 +201,9 @@ test('apply registers listeners and effects in a fixed order', (t) => {
     'on tools/execute',
     'on agent/inbox/inserted',
     'on agent/created',
+    // team-events.js: the liveness tick and the event journal (before browser.js, whose
+    // read_browser must stay the last team tool).
+    'effect ds-bot: team event bus',
     'on agent/status',
     'on agent/created',
     'on agent/disposed',
