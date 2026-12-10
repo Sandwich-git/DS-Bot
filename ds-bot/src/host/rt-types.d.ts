@@ -1748,6 +1748,8 @@ export interface HostRuntime {
   taskStatusOf: any
   /** @owner src/host/bot-tasks.js */
   taskViewOf: any
+  /** @owner src/host/team-events.js */
+  teamEventBusTick: any
   /** @owner src/host/folders.js */
   teamFolder: any
   /** @owner index.js */
@@ -1946,6 +1948,10 @@ export interface HostRuntime {
   sendConfirmWaitMs?: any
   /** @externalHook test shell detection override in workspace-panel.js */
   shellDetectOptions?: any
+  /** @externalHook test clock override in team-events.js */
+  teamEventsNow?: any
+  /** @externalHook test timing override in team-events.js */
+  teamEventsTickMs?: any
   /** @externalHook test platform override in workspace-panel.js */
   watchPlatform?: any
   /** @externalHook test watcher override in workspace-panel.js */

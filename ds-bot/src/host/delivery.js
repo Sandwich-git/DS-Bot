@@ -63,6 +63,10 @@ export function install(rt) {
     if (role === 'task') return `[Background task · ${label}]`
     if (role === 'task-followup') return `[Follow-up from your own chat · ${label}]`
     if (role === 'task-report') return `[Background task report · ${label}${goesOn}]`
+    // The team event bus talks about work, not to the user: a check-in goes to the Bot that
+    // holds the work, and a team-wide alert goes to whoever watches the board.
+    if (role === 'work_nudge') return `[Work${tag} · a team check-in on this work · answer in one line]`
+    if (role === 'work_alert') return `[Team check · ${label}]`
     if (audience === 'user') return `[Work from ${fromName} · the user sees your reply here]`
     return `[Work${tag} from ${fromName} · reply closes work; call ask_back if blocked]`
   }
