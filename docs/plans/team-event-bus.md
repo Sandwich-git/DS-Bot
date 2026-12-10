@@ -422,11 +422,16 @@ work 插一条 `kind='result'` 的 inbox 行（`coordination-db.js:3417-3449`）
 
 ## 7. 工具（第 6 项）
 
-两个工具都 `rt.teamTools.push(defineTool({...}))`（`defineTool` 来自
-`@deepseek-ai/dsh-tools`，先例 `goals.js:816`、`schedules.js:348`）。注册面无法按主 Bot 分流：
-`shareBotTools`（`tools.js:2553`，注册循环在 `:2586`/`:2635`）把 `rt.teamTools` 全量注册给每个
-Bot 会话，没有"只给 Main"的槽位。所以照仓里既有做法**在执行期鉴权**（先例
-`tools.js:1433` `if (!rt.isMain(...)) return 'Only the Main Bot can create Bots...'`）：
+三个工具都 `rt.teamTools.push(defineTool({...}))`（`defineTool` 来自
+`@deepseek-ai/dsh-tools`，先例 `goals.js:816`、`schedules.js:348`）。
+
+**主 Bot 专属的两个工具不进普通 Bot 的工具面**：`team_board` / `team_events` 加进
+`BUILTIN_PACKS['team-admin'].tools`（`builtin-packs.js:5`），于是
+`hiddenTeamToolsFor`（`tools.js:2180`）对非主 Bot 把它们藏掉，`filterBuiltinTools`
+（`builtin-packs.js:50`）也不会把它们放进请求——**隐藏而不是"调用时才拒绝"**：
+每次请求都要为工具描述付 token，而 worker Bot 永远用不到这两条。
+`team_report_work` 对所有 Bot 开放（它就是给 worker 用的）。
+执行期仍保留 `rt.isMain` 兜底：
 
 ```js
 const self = rt.selfOf(exec.agent?.id)
