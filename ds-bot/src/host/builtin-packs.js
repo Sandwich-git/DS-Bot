@@ -2,7 +2,9 @@ import { carryPrefixReusableCompaction } from './cache-prefix.js'
 
 export const BUILTIN_PACKS = {
   'team-admin': {
-    tools: ['create_bot', 'stop_bot', 'create_group', 'delete_group'],
+    // Read the team's works as a board or a journal: Main Bots only, and hidden from every
+    // other Bot's tool list rather than merely refused when called.
+    tools: ['create_bot', 'stop_bot', 'create_group', 'delete_group', 'team_board', 'team_events'],
     defaults: { main: 'always', bot: 'off' },
   },
 }
