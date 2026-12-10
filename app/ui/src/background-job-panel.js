@@ -295,5 +295,5 @@ export function BackgroundJobPanel({ sessionId, jobId, feed, readOnly = false, i
         className: 'dsb-tool-fold',
         'aria-expanded': expanded,
         onClick: () => setExpanded(v => !v),
-      }, expanded ? t('Show less') : t('Show all ({count} lines)', { count: clipped.lines })) : null) : null)
+      }, expanded ? t('Show less') : t('Show all {count} lines', { count: clipped.lines })) : null) : null)
 }

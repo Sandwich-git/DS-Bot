@@ -1828,6 +1828,12 @@ export interface HostRuntime {
   workView: any
   /** @owner src/host/store.js */
   writeSegmentNote: any
+  /** @owner src/host/xai-plan.js */
+  xaiPlanEndpoint: any
+  /** @owner src/host/xai-plan.js */
+  xaiPlanInternals: any
+  /** @owner src/host/xai-plan.js */
+  xaiPlanStatus: any
   /** @owner src/host/groups.js */
   yieldRoomTurn: any
   /** @owner src/host/dsh-adapter.js */

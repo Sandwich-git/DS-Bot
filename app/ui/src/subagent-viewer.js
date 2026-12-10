@@ -85,7 +85,7 @@ export function SubagentLineageBar({ stack, rootLabel, running = false, onBack, 
  */
 export function SubagentReadOnlyBar({ onBack }) {
   return h('div', { className: 'dsb-sub-readonly', role: 'status' },
-    h('span', { className: 'dsb-sub-readonly-text' }, t('Viewing subagent session (read-only)')),
+    h('span', { className: 'dsb-sub-readonly-text' }, t('Viewing read-only subagent session')),
     h('button', {
       type: 'button',
       className: 'bt-soft bt-soft-sm',

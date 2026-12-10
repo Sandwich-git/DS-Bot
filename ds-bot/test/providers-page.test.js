@@ -24,7 +24,7 @@ const { outputFiles } = await build({
 
 // Components this test opens up; the rest (menus, avatars, ChatGPT sign-in) stay leaves.
 const OPEN = new Set([
-  'ProviderPage', 'ProvidersPage', 'ProviderRow', 'AddChooser', 'ProviderEditor', 'Hero', 'Field', 'KeyField', 'SaveBar', 'Skeleton', 'Logo',
+  'ProviderPage', 'ProvidersPage', 'ProviderRow', 'AddChooser', 'ProviderEditor', 'Hero', 'Field', 'KeyField', 'SaveBar', 'Skeleton', 'Logo', 'SponsoredTag',
   'ModelsEditor', 'AddModel', 'DragList', 'ModelForm', 'IdField', 'CapacityField', 'ReasoningEditor', 'ModelPicker', 'Switch',
   'RetryEditor', 'NumberField', 'Section',
 ])
@@ -1241,4 +1241,208 @@ test('custom Gemini provider switching protocol back to OpenAI restores full rea
   render()
   assert.deepEqual(all(byClass('bt-pv-levels')[0]).filter(node => node.type === 'button').map(textOf), ['Off', 'Minimal', 'Low', 'Medium', 'High', 'Extra high', 'Max'])
   assert.equal(byClass('bt-pv-wires').length, 1)
+})
+
+test('AddChooser groups popular providers before More providers and opens built-in presets', async () => {
+  const calls = await open('add', {
+    acts: {
+      providers: async () => ({
+        available: true,
+        providers: [],
+        protocols: ['openai-completions', 'anthropic-messages'],
+        addable: [
+          { id: 'groq', name: 'Groq' },
+          { id: 'modelgo', name: 'ModelGo', preset: true, sponsored: true, popular: 5 },
+          { id: 'opencode-go', name: 'opencode-go', popular: 4 },
+          { id: 'deepseek', name: 'deepseek', popular: 2 },
+          { id: 'openai', name: 'openai', popular: 0 },
+          { id: 'openrouter', name: 'openrouter', popular: 1 },
+          { id: 'google', name: 'google', popular: 3 },
+        ],
+      }),
+    },
+  })
+  const headings = byClass('bt-pv-add-heading').map(textOf)
+  assert.deepEqual(headings, ['Popular', 'More providers'])
+  const popularTiles = all(byClass('bt-pv-grid-popular')[0]).filter(node => node.props?.role === 'listitem')
+  assert.deepEqual(popularTiles.map(textOf), ['OpenAI', 'OpenRouter', 'DeepSeek API', 'Google', 'OpenCode Go', 'ModelGoSponsored'])
+  click(popularTiles[5])
+  assert.deepEqual(calls.opened.at(-1), ['models', 'new:modelgo'])
+})
+
+test('ModelGo preset page shows Get API key link, enables Add once a key is entered, and submits preset config', async () => {
+  const calls = await open('new:modelgo', {
+    detail: {
+      id: 'modelgo', name: 'ModelGo', family: 'pi-ai', declared: true, isNew: true, preset: true, sponsored: true,
+      keyUrl: 'https://modelgo.ai/?utm_source=dsbot',
+      writable: true, removable: false,
+      key: { ref: 'MODELGO_API_KEY', configured: false, writable: true }, env: [{ name: 'MODELGO_API_KEY', configured: false }],
+      fields: ['displayName', 'baseURL', 'api', 'models', 'retryPolicy'],
+      displayName: { value: 'ModelGo', placeholder: 'ModelGo' },
+      baseURL: { value: 'https://api.modelgo.ai/v1', placeholder: 'https://api.modelgo.ai/v1', env: [] },
+      api: { value: 'openai-completions', choices: ['openai-completions', 'anthropic-messages'] },
+      models: { user: null, overrides: null, inherited: [], installed: [], served: [], defaults: { contextWindow: 128000, maxTokens: 16384, input: ['text'] }, reasoningLevels: ['off', 'low', 'medium', 'high'], listable: true },
+      retry: null,
+    },
+  })
+  const keyLink = all().find(node => node.type === 'a' && node.props?.href === 'https://modelgo.ai/?utm_source=dsbot')
+  assert.ok(keyLink)
+  assert.equal(keyLink.props.target, '_blank')
+  assert.match(keyLink.props.rel, /noopener/)
+  assert.equal(button('Add provider').props.disabled, true)
+  assert.match(saveBar(), /API key/)
+
+  type(input('API key'), 'mgk_live_abc')
+  assert.equal(button('Add provider').props.disabled, false)
+  click('Add provider')
+  await settle()
+  assert.equal(calls.add.length, 1)
+  assert.equal(calls.add[0].provider, 'modelgo')
+  assert.equal(calls.add[0].key, 'mgk_live_abc')
+  assert.equal(calls.add[0].config.baseURL, 'https://api.modelgo.ai/v1')
+  assert.equal(calls.add[0].config.api, 'openai-completions')
+  assert.equal(calls.add[0].config.displayName, 'ModelGo')
+  assert.deepEqual(calls.opened.at(-1), ['models', 'provider:modelgo'])
+})
+
+test('ModelGo preset enables Add when key is pre-configured, switches endpoint with protocol, and ignores non-https keyUrl', async () => {
+  await open('new:modelgo', {
+    detail: {
+      id: 'modelgo', name: 'ModelGo', family: 'pi-ai', declared: true, isNew: true, preset: true, sponsored: true,
+      keyUrl: 'javascript:alert(1)',
+      writable: true, removable: false,
+      key: { ref: 'MODELGO_API_KEY', configured: true, writable: false, source: 'env' }, env: [],
+      fields: ['displayName', 'baseURL', 'api', 'models', 'retryPolicy'],
+      displayName: { value: 'ModelGo', placeholder: 'ModelGo' },
+      baseURL: {
+        value: 'https://api.modelgo.ai/v1',
+        placeholder: 'https://api.modelgo.ai/v1',
+        env: [],
+        byApi: { 'openai-completions': 'https://api.modelgo.ai/v1', 'anthropic-messages': 'https://api.modelgo.ai' },
+      },
+      api: { value: 'openai-completions', choices: ['openai-completions', 'anthropic-messages'] },
+      models: { user: null, overrides: null, inherited: [], installed: [], served: [], defaults: { contextWindow: 128000, maxTokens: 16384, input: ['text'] }, reasoningLevels: ['off', 'low', 'medium', 'high'], listable: true },
+      retry: null,
+    },
+  })
+  assert.equal(all().some(node => node.type === 'a' && node.props?.href === 'javascript:alert(1)'), false)
+  assert.equal(button('Add provider').props.disabled, false)
+  selectMenu('Protocol').props.onChange('anthropic-messages')
+  render()
+  assert.equal(input('Endpoint').props.value, 'https://api.modelgo.ai')
+  selectMenu('Protocol').props.onChange('openai-completions')
+  render()
+  assert.equal(input('Endpoint').props.value, 'https://api.modelgo.ai/v1')
+})
+
+test('AddChooser keeps Popular and More providers unified while filtering by API/Token Plan and CN/Global and searching aliases', async () => {
+  const calls = await open('add', {
+    acts: {
+      providers: async () => ({
+        available: true,
+        providers: [],
+        protocols: ['openai-completions', 'anthropic-messages'],
+        addable: [
+          { id: 'openai', name: 'OpenAI', tileName: 'OpenAI', billing: 'api', region: 'global', popular: 0 },
+          { id: 'openai-chatgpt', name: 'ChatGPT Plan', tileName: 'ChatGPT Plan', auth: 'chatgpt', billing: 'subscription', planLabel: 'subscription', region: 'global', showSub: true, aliases: ['codex', 'gpt-codex'] },
+          { id: 'stepfun', name: 'StepFun', tileName: 'StepFun', preset: true, billing: 'api', region: 'global', dualRegion: true, showSub: true, aliases: ['step', '阶跃'] },
+          { id: 'stepfun-cn', name: 'StepFun CN', tileName: 'StepFun', preset: true, billing: 'api', region: 'cn', dualRegion: true, showSub: true, aliases: ['step', '阶跃', 'cn'] },
+          { id: 'stepfun-plan-cn', name: 'StepFun Step Plan CN', tileName: 'StepFun', preset: true, billing: 'token-plan', planLabel: 'token-plan', region: 'cn', dualRegion: true, showSub: true, aliases: ['step', '阶跃', 'token plan'] },
+          { id: 'xiaomi-token-plan-cn', name: 'Xiaomi MiMo Token Plan CN', tileName: 'Xiaomi MiMo', billing: 'token-plan', planLabel: 'token-plan', region: 'cn', dualRegion: true, showSub: true, aliases: ['mimo', '小米'] },
+          { id: 'minimax-token-plan', name: 'MiniMax Token Plan', tileName: 'MiniMax', preset: true, billing: 'token-plan', planLabel: 'token-plan', region: 'global', dualRegion: true, showSub: true, aliases: ['minimax'] },
+        ],
+      }),
+    },
+  })
+  assert.deepEqual(byClass('bt-pv-add-heading').map(textOf), ['Popular', 'More providers'])
+
+  // Filter by Token Plan + CN shows only CN Token Plans.
+  click(button('Token Plan'))
+  click(button('CN'))
+  const cnPlanIds = all().filter(node => node.props?.role === 'listitem').map(node => node.props?.key)
+  assert.deepEqual(cnPlanIds, ['stepfun-plan-cn', 'xiaomi-token-plan-cn'])
+
+  // Reset filters and search "codex" -> surfaces ChatGPT Plan and opens new:openai-chatgpt.
+  click(button('All'))
+  click(button('All regions'))
+  type(input('Search providers'), 'codex')
+  const matched = all().filter(node => node.props?.role === 'listitem')
+  assert.deepEqual(matched.map(node => node.props?.key), ['openai-chatgpt'])
+  click(matched[0])
+  assert.deepEqual(calls.opened.at(-1), ['models', 'new:openai-chatgpt'])
+
+  // Multi-token search "step cn" finds both CN StepFun variants.
+  await open('add', {
+    acts: {
+      providers: async () => ({
+        available: true,
+        providers: [],
+        protocols: ['openai-completions', 'anthropic-messages'],
+        addable: [
+          { id: 'stepfun', name: 'StepFun', tileName: 'StepFun', preset: true, billing: 'api', region: 'global', dualRegion: true, showSub: true, aliases: ['step'] },
+          { id: 'stepfun-cn', name: 'StepFun CN', tileName: 'StepFun', preset: true, billing: 'api', region: 'cn', dualRegion: true, showSub: true, aliases: ['step', 'cn'] },
+          { id: 'stepfun-plan-cn', name: 'StepFun Step Plan CN', tileName: 'StepFun', preset: true, billing: 'token-plan', planLabel: 'token-plan', region: 'cn', dualRegion: true, showSub: true, aliases: ['step', 'cn'] },
+        ],
+      }),
+    },
+  })
+  type(input('Search providers'), 'step cn')
+  assert.deepEqual(all().filter(node => node.props?.role === 'listitem').map(node => node.props?.key), ['stepfun-cn', 'stepfun-plan-cn'])
+})
+
+test('configured presets preserve saved models on edit and ChatGPT Plan redirects after sign-in', async () => {
+  await open('provider:stepfun-cn', {
+    detail: {
+      id: 'stepfun-cn', name: 'StepFun CN', family: 'pi-ai', declared: true, preset: true,
+      keyUrl: 'https://platform.stepfun.com/interface-key',
+      writable: true, removable: true,
+      key: { ref: 'STEPFUN_CN_API_KEY', configured: true, writable: true, masked: '••••1234' },
+      env: [],
+      fields: ['displayName', 'baseURL', 'api', 'models', 'retryPolicy'],
+      displayName: { value: 'StepFun CN', placeholder: 'StepFun CN' },
+      baseURL: { value: 'https://api.stepfun.com/v1', placeholder: 'https://api.stepfun.com/v1', env: [] },
+      api: { value: 'openai-completions', choices: ['openai-completions'] },
+      models: {
+        user: [{ id: 'step-3.5-flash', name: 'Step 3.5 Flash', contextWindow: 262144 }],
+        overrides: null, inherited: [], installed: [],
+        served: [{ id: 'step-3.5-flash', ref: 'stepfun-cn/step-3.5-flash', name: 'Step 3.5 Flash' }],
+        defaults: { contextWindow: 128000, maxTokens: 16384, input: ['text'] },
+        reasoningLevels: ['off', 'low', 'medium', 'high'],
+        listable: true,
+      },
+      retry: null,
+    },
+  })
+  assert.equal(byClass('bt-pv-model-main').length, 1)
+  assert.match(textOf(byClass('bt-pv-model-main')[0]), /Step 3\.5 Flash/)
+
+  // Opening new:openai-chatgpt when already connected redirects to provider:openai-chatgpt.
+  const calls = await open('new:openai-chatgpt', {
+    detail: {
+      id: 'openai-chatgpt', name: 'ChatGPT Plan', auth: 'chatgpt', family: 'pi-ai', declared: true,
+      writable: true, removable: false, key: null, env: [], fields: ['models', 'retryPolicy'],
+      models: { user: [{ id: 'gpt-5.6-sol' }], overrides: null, inherited: [], installed: [], served: [{ id: 'gpt-5.6-sol', ref: 'openai-chatgpt/gpt-5.6-sol', name: 'GPT-5.6 Sol' }], defaults: { contextWindow: 128000, maxTokens: 16384, input: ['text'] }, reasoningLevels: ['low', 'high'], listable: false },
+      retry: null,
+    },
+  })
+  assert.deepEqual(calls.opened.at(-1), ['models', 'provider:openai-chatgpt'])
+
+  // On new:openai-chatgpt (plan setup), SaveBar stays hidden and apply rejects to the plan card on refresh failure.
+  await open('new:openai-chatgpt', {
+    detail: {
+      id: 'openai-chatgpt', name: 'ChatGPT Plan', auth: 'chatgpt', isNew: true,
+      writable: true, removable: false, key: null, env: [], fields: [],
+      models: { user: null, overrides: null, inherited: [], installed: [], served: [], defaults: { contextWindow: 128000, maxTokens: 16384, input: ['text'] }, reasoningLevels: [], listable: false },
+      retry: null,
+    },
+    acts: {
+      chatgpt: async () => ({ state: 'signed-out' }),
+      providers: async () => { throw new Error('refresh failed') },
+    },
+  })
+  const planLeaf = all().find(node => typeof node.type === 'function' && node.type.name === 'ChatGPTSettings')
+  assert.ok(planLeaf)
+  await assert.rejects(() => planLeaf.props.apply(Promise.reject(new Error('refresh failed'))), /refresh failed/)
+  render()
+  assert.equal(byClass('bt-pv-savebar').length, 0)
 })

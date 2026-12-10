@@ -410,7 +410,7 @@ function Chart({ kind, categories, series, unit, caption, p, surfaceBg }: { kind
       {menu ? (
         <View style={{ flexDirection: 'row', gap: 16, marginTop: 6 }}>
           <Text accessibilityRole="button" style={[type.small, { color: p.accent }]} onPress={() => { setAsTable(true); setMenu(false) }}>{t('View as table')}</Text>
-          <Text accessibilityRole="button" style={[type.small, { color: p.accent }]} onPress={() => { void Clipboard.setStringAsync([table.columns.join(','), ...table.body.map(r => r.map(v => v ?? '').join(','))].join('\n')); setMenu(false) }}>{t('Copy data (CSV)')}</Text>
+          <Text accessibilityRole="button" style={[type.small, { color: p.accent }]} onPress={() => { void Clipboard.setStringAsync([table.columns.join(','), ...table.body.map(r => r.map(v => v ?? '').join(','))].join('\n')); setMenu(false) }}>{t('Copy as CSV')}</Text>
         </View>
       ) : null}
     </View>

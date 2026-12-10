@@ -387,7 +387,7 @@ function ReadToolView({ block, cwd, phase, useDisclosure, openFile, sessionId })
       className: 'dsb-tool-fold',
       'aria-expanded': showAll,
       onClick: () => setShowAll(value => !value),
-    }, showAll ? t('Show less') : t('Show all ({count} lines)', { count: meta.lines.length })) : null)
+    }, showAll ? t('Show less') : t('Show all {count} lines', { count: meta.lines.length })) : null)
     : rawResult !== '' ? h(CodeSection, { label: isError ? t('Error') : t('Result'), text: rawResult, error: isError }) : null)
 }
 
@@ -646,7 +646,7 @@ function DiffFileView({ diff, computed, cwd, openFile, sessionId }) {
               type: 'button',
               className: 'dsb-tool-fold',
               onClick: () => setHunkLimits(prev => ({ ...prev, [blk.id]: total })),
-            }, t('Show all ({count} lines)', { count: total }))),
+            }, t('Show all {count} lines', { count: total }))),
         ]
       })) : null)
 }
@@ -871,7 +871,7 @@ function SearchToolView({ toolName, block, cwd, phase, useDisclosure, openFile, 
       className: 'dsb-tool-fold',
       'aria-expanded': showAll,
       onClick: () => setShowAll(value => !value),
-    }, showAll ? t('Show less') : t('Show all ({count} lines)', { count: flatMatches.length })) : null) : null,
+    }, showAll ? t('Show less') : t('Show all {count} lines', { count: flatMatches.length })) : null) : null,
   meta?.shape === 'paths' && meta.paths.length > 0 ? h('div', { className: 'dsb-search-list' },
     (showAll || !clipped ? meta.paths : meta.paths.slice(0, SEARCH_FOLD_ITEMS)).map((filePath, index) => (canOpen
       ? h('button', {
@@ -887,7 +887,7 @@ function SearchToolView({ toolName, block, cwd, phase, useDisclosure, openFile, 
       className: 'dsb-tool-fold',
       'aria-expanded': showAll,
       onClick: () => setShowAll(value => !value),
-    }, showAll ? t('Show less') : t('Show all ({count} lines)', { count: meta.paths.length })) : null) : null,
+    }, showAll ? t('Show less') : t('Show all {count} lines', { count: meta.paths.length })) : null) : null,
   rawResult !== '' ? h(CodeSection, { label: isError ? t('Error') : t('Result'), text: rawResult, error: isError }) : null)
 }
 

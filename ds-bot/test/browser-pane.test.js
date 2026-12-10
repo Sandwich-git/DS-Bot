@@ -772,7 +772,7 @@ test('BrowserView hides takeover bar in read-only mode, shows external-window no
   // 2. Sidebar-controlled built-in Playwright: shows takeover banner with Take over & Stop.
   const paneInst = h.mount(BrowserView, {
     bot, ownerId: bot.id, tabId: 'tab-1', leaving: false, landed: true, actions, useBrowserPages, hold: null,
-    browserSlot: { active: 'builtin:refs', activeName: 'Playwright (Refs)', controlsPane: true, windowMode: 'pane' },
+    browserSlot: { active: 'builtin:refs', activeName: 'Playwright Refs', controlsPane: true, windowMode: 'pane' },
   })
   const paneTree = paneInst.render()
   const paneBanner = allNodes(paneTree, n => n.props?.className === 'bt-browser-takeover')[0]

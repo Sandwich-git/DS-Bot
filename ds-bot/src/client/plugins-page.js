@@ -36,8 +36,8 @@ const CUSTOM_KINDS = [
 ]
 
 const MCP_TRANSPORTS = [
-  ['stdio', 'Command (stdio)'],
-  ['streamable-http', 'HTTP (Streamable)'],
+  ['stdio', 'Local command'],
+  ['streamable-http', 'HTTP server'],
 ]
 
 const SLOT_CHOICES = [

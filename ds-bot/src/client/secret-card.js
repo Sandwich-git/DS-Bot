@@ -110,7 +110,7 @@ function ScopeSwitch({ value, onChange, bot, className = 'bt-secret-scope-seg' }
 }
 
 function SourceSwitch({ value, onChange, className = 'bt-secret-scope-seg' }) {
-  const options = [['value', t('Direct value')], ['onepassword', t('1Password (op://)')]]
+  const options = [['value', t('Direct value')], ['onepassword', t('1Password')]]
   return h(Segmented, { label: t('Secret source'), value, className },
     options.map(([id, text]) => h('button', {
       key: id, type: 'button', 'aria-pressed': value === id, onClick: () => onChange(id),

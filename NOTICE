@@ -294,8 +294,8 @@ Provider and model logos (ds-bot/src/client/provider-logo-data.js)
 The marks identify third-party model providers and model families in Settings -> Providers
 and Usage views across desktop, Web, and mobile. Each is a trademark of its owner:
 DeepSeek, OpenAI, Anthropic / Claude, Google / Gemini, xAI / Grok, Alibaba / Qwen,
-Moonshot AI / Kimi, Zhipu / Z.ai, MiniMax, Mistral AI, Meta, OpenRouter, Ollama, Groq,
-Volcengine, Doubao, ByteDance Seed, SiliconFlow, Cohere, Together AI, Hugging Face,
+Moonshot AI / Kimi, Zhipu / Z.ai, MiniMax, Mistral AI, Meta, OpenRouter, ModelGo, Ollama, Groq,
+Volcengine / BytePlus, Doubao, ByteDance Seed, SiliconFlow, Cohere, Together AI, Hugging Face,
 Xiaomi / MiMo, StepFun, Tencent / Hunyuan, 01.AI / Yi, Cerebras, LM Studio,
 Microsoft Azure, GitHub Copilot, Cloudflare, Vercel, Cognition / Devin, Cursor,
 Antigravity, OpenCode, Cline, and Windsurf. DS Bot is not affiliated with or endorsed by

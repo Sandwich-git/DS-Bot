@@ -573,7 +573,7 @@ test('slots support React.memo, orphan tools skip unkeyed slots, streaming Parti
   assert.doesNotMatch(textOf(tree), /line-20/)
   const foldBtn = all(tree, n => n.type === 'button' && n.props?.className === 'dsb-tool-fold')[0]
   assert.ok(foldBtn)
-  assert.match(textOf(foldBtn), /Show all \(20 lines\)/)
+  assert.match(textOf(foldBtn), /Show all 20 lines/)
   foldBtn.props.onClick()
   tree = genericMount.render()
   assert.match(textOf(tree), /line-20/)

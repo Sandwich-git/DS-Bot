@@ -1768,7 +1768,7 @@ function FileTree({ sessionId, feed, actions, selectedPath, revealDir = null, re
         className: 'dsb-ft-gitignore-btn',
         'aria-pressed': respectGitignore,
         'aria-label': t('Use .gitignore'),
-        title: respectGitignore ? t('Respecting .gitignore (click to include ignored files)') : t('Including .gitignore files (click to hide)'),
+        title: respectGitignore ? t('Hiding ignored files — click to show') : t('Showing ignored files — click to hide'),
         onClick: () => setRespectGitignore(v => !v),
       }, '.gitignore'),
       isSearchingMode && searchState.searching

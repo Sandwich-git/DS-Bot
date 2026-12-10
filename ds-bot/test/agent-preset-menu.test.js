@@ -84,7 +84,7 @@ test('the default follows the directory and dsBotDefault metadata, and the hint 
   const plainSettings = () => walk(BotSettingsForm({ bot: plain, roster, actions: {}, run: fn => fn }))
   assert.equal(triggerName(menu({ value: undefined, presets: [{ id: 'standard', name: 'Standard' }] })), 'DS Bot default (Standard)')
   assert.equal(presetHint(plain, [{ id: 'standard', name: 'Standard' }], ''), 'The standard agent preset')
-  assert.equal(triggerName(menu({ value: undefined, presets: [{ id: 'ptc', name: 'PTC' }] })), 'Default (DSH default)')
+  assert.equal(triggerName(menu({ value: undefined, presets: [{ id: 'ptc', name: 'PTC' }] })), 'DSH default')
   assert.equal(presetHint(plain, [{ id: 'ptc', name: 'PTC' }], ''), 'The default for new tasks in DeepSeek Harness.')
   const fallback = {
     id: 'standard', name: 'Standard',

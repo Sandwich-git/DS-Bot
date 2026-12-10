@@ -55,7 +55,7 @@ export function install(rt, { env = process.env, request = appChatGPTRequest, ip
         // beside them (its retry policy) stays.
         const stored = section(settings)?.user?.providers?.[CHATGPT_PROVIDER]
         const { displayName: _name, api: _api, baseURL: _url, apiKeyEnv: _ref, models: _models, compat: _compat, ...kept } = stored && typeof stored === 'object' ? stored : {}
-        const profile = { ...kept, displayName: 'ChatGPT (plan)', api: 'openai-responses', baseURL: route.baseURL,
+        const profile = { ...kept, displayName: 'ChatGPT Plan', api: 'openai-responses', baseURL: route.baseURL,
           apiKeyEnv: KEY_REF, models: list, compat: { supportsDeveloperRole: true },
         }
         await settings.mutate('llm-pi-ai', [{ op: 'set', path: ['providers', CHATGPT_PROVIDER], value: profile }], section(settings)?.revision)

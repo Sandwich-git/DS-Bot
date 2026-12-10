@@ -86,7 +86,11 @@ test('fitWindow prioritizes recently updated entries over older untouched entrie
 
 test('applyTidy keeps cross-layer merge in MEMORY.md, preserves literal <think> JSON, and backs off on unparseable output', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'dsb-hc-tidy-unit-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const ctx = fakeContext()
+  t.after(async () => {
+    await ctx.dispose()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
   const team = {
     version: 1, mainBotIds: ['m1'], revision: 1, whaleStored: true,
     bots: { m1: { id: 'm1', sessionId: 'm1', name: 'Chief', role: 'Lead', model: 'deepseek/v4', instructions: '', createdAt: 1 } },
@@ -125,7 +129,6 @@ test('applyTidy keeps cross-layer merge in MEMORY.md, preserves literal <think> 
     '<think>hmm</think>not json at all',
     '{"changes":[{"op":"retire","entry":1,"why":"replaced proxy stripping <think> blocks"},{"op":"merge","entries":[15,3],"text":"Severe seafood allergy including broth"},{"op":"move","entry":4,"topic":"misc"}]}',
   ]
-  const ctx = fakeContext()
   Object.assign(ctx, {
     llm: {
       listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }],
@@ -142,7 +145,6 @@ test('applyTidy keeps cross-layer merge in MEMORY.md, preserves literal <think> 
     workspaceRegistry: { archiveSession: async () => {} },
   })
   const rt = createRuntime(ctx, { home, memoryReview: false, memoryTidy: false })
-  t.after(() => ctx.dispose())
 
   await assert.rejects(() => rt.tidyMemoryNow('bot:m1'), /no list of changes/)
   assert.equal(existsSync(join(botDir, 'tidied.json')), false)
@@ -192,7 +194,11 @@ test('searchWordsOf eliminates cross-boundary Chinese stop bigrams without break
 
 test('chat-index and group-search recall long unsegmented Chinese & code identifier variants buried behind recent fillers', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'dsb-hc-ir-unit-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const disposers = []
+  t.after(async () => {
+    for (const dispose of disposers) await dispose?.()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
   const part1 = [
     { seq: 0, time: 1001, who: 'user', text: '数据库迁移回滚方案要求先写 down.sql 并在预发演练。' },
     { seq: 1, time: 1002, who: 'user', text: '请记住 auth_token 签名算法改为 Ed25519。' },
@@ -218,7 +224,10 @@ test('chat-index and group-search recall long unsegmented Chinese & code identif
     historyEntry: (e, g) => historyEntry(e, g),
     partsOf: () => parts,
     ctx: {
-      effect: () => {},
+      effect: (fn) => {
+        const dispose = fn()
+        if (typeof dispose === 'function') disposers.push(dispose)
+      },
       sessionController: {
         page: async (req) => {
           const sid = req.address.sessionId

@@ -22,7 +22,7 @@ export const SHORTCUT_GROUPS = [
   { id: 'panels', label: 'Panels' },
   { id: 'conversation', label: 'Conversation' },
   { id: 'application', label: 'Application' },
-  { id: 'chats', label: 'Quick switch (1–9)' },
+  { id: 'chats', label: 'Quick switch' },
 ]
 
 // Platform-neutral binding shape:

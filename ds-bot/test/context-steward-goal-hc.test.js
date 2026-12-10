@@ -86,7 +86,13 @@ test('context-pack clipHeadTail preserves tail constraints and DEFAULT_TOOL_SKIP
 
 test('group prompt sends full <group_goal> once per epoch, emits compact unchanged stub on steady rounds, re-sends on change or compaction, and keeps drafting full', async (t) => {
   const home = mkdtempSync(join(tmpdir(), 'dsb-hc-goal-delta-'))
-  t.after(() => rmSync(home, { recursive: true, force: true }))
+  const ctx = fakeContext()
+  let rt
+  t.after(async () => {
+    await rt?.ledger?.flush?.()
+    await ctx.dispose()
+    rmSync(home, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 })
+  })
   const team = {
     version: 1, mainBotIds: ['m1'], revision: 1, whaleStored: true,
     bots: {
@@ -102,7 +108,6 @@ test('group prompt sends full <group_goal> once per epoch, emits compact unchang
     exchanges: [], exchangeTurns: {}, questions: {},
   }
   writeFileSync(join(home, 'state.json'), JSON.stringify(team))
-  const ctx = fakeContext()
   Object.assign(ctx, {
     llm: {
       listProviders: () => [{ id: 'deepseek', name: 'DeepSeek' }],
@@ -118,8 +123,7 @@ test('group prompt sends full <group_goal> once per epoch, emits compact unchang
     sessions: { messageProjections: [], flush: async () => {} },
     workspaceRegistry: { archiveSession: async () => {} },
   })
-  const rt = createRuntime(ctx, { home, memoryReview: false, memoryTidy: false })
-  t.after(async () => { await rt.ledger?.flush?.(); await ctx.dispose() })
+  rt = createRuntime(ctx, { home, memoryReview: false, memoryTidy: false })
   await rt.load()
 
   const delivered = []

@@ -91,7 +91,7 @@ export function PrivacyPage({ actions, run, Section, Row, readOnly = false }) {
         ? h(Row, { label: t('Privacy policy') }, h('a', linkProps(state.privacyUrl), t('Open')))
         : null),
     note ? h('div', { key: 'note', className: 'bt-note bt-fb-note', role: 'status' }, note) : null,
-    h(Section, { key: 'dsh', title: t('DeepSeek Harness (Engine)') },
+    h(Section, { key: 'dsh', title: t('DeepSeek Harness') },
       state?.dshSessionLogWritable === false
         ? h('div', { className: 'bt-set-row', role: 'status' },
           h('span', { className: 'bt-set-hint' }, t('Engine settings are read-only in this profile.')))

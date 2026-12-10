@@ -128,16 +128,16 @@ test('the default uses dsBotDefault metadata and handles fallback, error, null e
     name: 'DS Bot default (Standard)', description: 'The standard agent preset', fallback: false, error: false,
   })
   assert.deepEqual(defaultPreset([{ id: 'ptc', name: 'PTC' }]), {
-    name: 'Default (DSH default)', description: 'The default for new tasks in DeepSeek Harness.', fallback: false, error: false,
+    name: 'DSH default', description: 'The default for new tasks in DeepSeek Harness.', fallback: false, error: false,
   })
   assert.deepEqual(defaultPreset([{ id: 'standard', name: 'Standard', broken: 'failed to start' }]), {
-    name: 'Default (DSH default)', description: 'The default for new tasks in DeepSeek Harness.', fallback: false, error: false,
+    name: 'DSH default', description: 'The default for new tasks in DeepSeek Harness.', fallback: false, error: false,
   })
 
   // A directory that has not loaded yet promises neither.
   assert.deepEqual(defaultPreset(null), { name: 'Default', description: undefined, fallback: false, error: false })
   assert.equal(presetState(undefined, null).name, 'Default')
-  assert.equal(presetState(undefined, []).name, 'Default (DSH default)')
+  assert.equal(presetState(undefined, []).name, 'DSH default')
   assert.equal(normalizeDefault(undefined), null)
 })
 

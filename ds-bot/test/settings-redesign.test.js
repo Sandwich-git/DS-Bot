@@ -311,7 +311,7 @@ test('New Bots settings save, reset, and show refusals for the team Agent preset
     refusal = ''
     await reset()
     assert.equal(saves.at(-1).defaultBotPreset, null)
-    assert.match(presetButton(draw()).props['aria-label'], /^Agent preset: Default/)
+    assert.match(presetButton(draw()).props['aria-label'], /^Agent preset: DSH default/)
     harness.unmount()
   })
 })

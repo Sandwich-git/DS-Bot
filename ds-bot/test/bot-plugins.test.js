@@ -1231,12 +1231,12 @@ test('browser slot reports controlsPane, windowMode, and activeName accurately a
   assert.equal(summary.slots.browser.windowMode, 'readonly')
   assert.equal(summary.slots.browser.activeName, 'Read-only Browser')
 
-  // 2. Built-in Playwright (Refs): controlsPane true, windowMode pane
+  // 2. Built-in Playwright Refs: controlsPane true, windowMode pane
   const refsRes = await call('plugins-slot-set', { slot: 'browser', id: 'builtin:refs' })
   assert.equal(refsRes.ok, true)
   assert.equal(refsRes.value.slots.browser.controlsPane, true)
   assert.equal(refsRes.value.slots.browser.windowMode, 'pane')
-  assert.equal(refsRes.value.slots.browser.activeName, 'Playwright (Refs)')
+  assert.equal(refsRes.value.slots.browser.activeName, 'Playwright Refs')
   summary = rt.pluginsSummary()
   assert.equal(summary.slots.browser.controlsPane, true)
   assert.equal(summary.slots.browser.windowMode, 'pane')

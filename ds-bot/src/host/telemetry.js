@@ -26,8 +26,16 @@ const CHECK_INTERVAL_MS = 6 * 60 * 60_000
 const SEND_TIMEOUT_MS = 5_000
 
 const KNOWN_PROVIDERS = new Set([
-  'deepseek-official', 'deepseek-account', 'openai', 'anthropic', 'google',
-  'openrouter', 'xai', 'mistral', 'groq', 'ollama', 'lmstudio', 'chatgpt',
+  'deepseek-official', 'deepseek-account', 'openai', 'openai-chatgpt', 'anthropic', 'google',
+  'openrouter', 'modelgo', 'xai', 'xai-plan', 'mistral', 'groq', 'ollama', 'lmstudio', 'chatgpt',
+  'stepfun', 'stepfun-cn', 'stepfun-plan', 'stepfun-plan-cn',
+  'xiaomi', 'xiaomi-token-plan-cn', 'xiaomi-token-plan-sgp', 'xiaomi-token-plan-ams',
+  'minimax', 'minimax-cn', 'minimax-token-plan', 'minimax-token-plan-cn',
+  'moonshotai', 'moonshotai-cn', 'kimi-coding', 'kimi-coding-global',
+  'zai', 'zai-coding-cn', 'zai-api', 'zai-api-cn',
+  'qwen', 'qwen-cn', 'qwen-token-plan', 'qwen-token-plan-cn', 'qwen-token-plan-individual', 'qwen-token-plan-individual-cn',
+  'volcengine-cn', 'volcengine-coding-cn', 'byteplus', 'byteplus-coding',
+  'siliconflow', 'siliconflow-cn', 'opencode', 'opencode-go', 'ant-ling',
   'azure', 'bedrock', 'vertex',
 ])
 const KNOWN_LOCAL_AGENTS = new Set([

@@ -631,7 +631,7 @@ test('Subagent card opens child session in viewer, and background job card strea
     barInst.unmount()
 
     const roBar = h.mount(SubagentReadOnlyBar, { onBack: () => { backed += 1 } })
-    assert.match(h.textOf(roBar.render()), /Viewing subagent session \(read-only\)/)
+    assert.match(h.textOf(roBar.render()), /Viewing read-only subagent session/)
     roBar.unmount()
 
     // 2. Backgrounded shell command shows live BackgroundJobPanel + two-press Stop button.

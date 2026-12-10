@@ -798,7 +798,7 @@ test('usage incrementally syncs a session on turn/end into usage.sqlite without 
 })
 
 // #2668: helper mounting realistic DSH sessionPersistence + sessionQuery.observeSession.
-function startWithPersistence(home, { sessions, config = {}, liveIds = new Set(), corruptIds = new Map(), missingIds = new Set(), observeDelayMs = 0 } = {}) {
+function startWithPersistence(home, { sessions, config = {}, liveIds = new Set(), corruptIds = new Map(), missingIds = new Set(), observeDelayMs = 0, observeGate } = {}) {
   home ??= mkdtempSync(join(tmpdir(), 'ds-bot-usage-inc-'))
   const warnings = []
   const observed = []
@@ -817,6 +817,17 @@ function startWithPersistence(home, { sessions, config = {}, liveIds = new Set()
   const sessionQuery = {
     observeSession: async (sessionId, options) => {
       assert.equal(options?.projectionMode, 'none', 'usage scan must observe cold sessions without hydrating projections')
+      if (observeGate) {
+        await new Promise((resolve) => {
+          if (options?.signal?.aborted) { resolve(); return }
+          const onAbort = () => resolve()
+          options?.signal?.addEventListener('abort', onAbort, { once: true })
+          Promise.resolve(observeGate).then(() => {
+            options?.signal?.removeEventListener('abort', onAbort)
+            resolve()
+          })
+        })
+      }
       if (observeDelayMs > 0) await new Promise(resolve => setTimeout(resolve, observeDelayMs))
       if (options?.signal?.aborted) {
         const err = new Error('aborted')
@@ -1078,24 +1089,45 @@ test('usage scan prioritizes live and newest sessions, yields cooperatively with
       events: [header('deepseek', 'v4-flash'), message(1, 0, usage(10, 1), HOUR)],
     }
   }
+  let releaseGate
+  const observeGate = new Promise((resolve) => { releaseGate = resolve })
   const slowEnv = startWithPersistence(undefined, {
     sessions: slowSessions,
     liveIds: new Set(['s-0']),
     observeDelayMs: 8,
+    observeGate,
     config: { usageScanParallel: 2, usageViewWaitMs: 25, usageScanSliceMs: 1 },
   })
-  t.after(slowEnv.stop)
 
   let timerTicks = 0
   const ticker = setInterval(() => { timerTicks += 1 }, 5)
+  t.after(async () => {
+    clearInterval(ticker)
+    releaseGate()
+    await slowEnv.stop()
+  })
+  // Cold call opens the SQLite ledger while the scan is held at observeGate; returning
+  // with scanning=true and 0 completed observations proves usageView does not block on
+  // the scan even if cold SQLite WAL setup on Windows CI exceeds 500ms.
   const started = performance.now()
   const partial = await slowEnv.rt.usageView({ timeZone: 'UTC' })
   const viewElapsed = performance.now() - started
   assert.equal(partial.scanning, true, 'usageView must return early while a large scan continues in background')
-  assert.ok(viewElapsed < 500, `usageView waited too long (${viewElapsed}ms)`)
-  // Wait for background scan to finish and verify event loop stayed responsive.
+  assert.equal(slowEnv.observed.length, 0, 'usageView must return while gated scan is still in progress')
+  assert.ok(viewElapsed < 5_000, `cold usageView waited too long (${viewElapsed}ms)`)
+
+  // Warm call with the ledger already open and the scan still gated must respect viewWaitMs.
+  const warmViewStart = performance.now()
+  const warmPartial = await slowEnv.rt.usageView({ timeZone: 'UTC' })
+  const warmViewElapsed = performance.now() - warmViewStart
+  assert.equal(warmPartial.scanning, true, 'warm usageView must return early while scan continues')
+  assert.ok(warmViewElapsed < 1_000, `warm usageView waited too long (${warmViewElapsed}ms)`)
+
+  // Release the gate and verify the background scan finishes while keeping the event loop responsive.
+  timerTicks = 0
+  releaseGate()
   const finishDeadline = Date.now() + 5000
-  let done = partial
+  let done = warmPartial
   while (done.scanning && Date.now() < finishDeadline) {
     await new Promise(resolve => setTimeout(resolve, 15))
     done = await slowEnv.rt.usageView({ timeZone: 'UTC' })

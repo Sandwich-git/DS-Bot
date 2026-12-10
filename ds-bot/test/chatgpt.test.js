@@ -91,7 +91,7 @@ test('all ChatGPT channel methods are unsupported outside the desktop app withou
 test('startup creates a distinct plan route with local credentials, models and provider marker', async t => {
   const f = await fixture(t)
   await f.start()
-  assert.deepEqual(f.routes['openai-chatgpt'], { displayName: 'ChatGPT (plan)', api: 'openai-responses',
+  assert.deepEqual(f.routes['openai-chatgpt'], { displayName: 'ChatGPT Plan', api: 'openai-responses',
     baseURL: 'http://127.0.0.1:12345/v1', apiKeyEnv: 'OPENAI_CHATGPT_API_KEY',
     models: [{ id: 'model-z', name: 'Z' }], compat: { supportsDeveloperRole: true },
   })

@@ -117,7 +117,7 @@ export function CodeSection({ label, text, error = false, ansi = false }) {
       className: 'dsb-tool-fold',
       'aria-expanded': expanded,
       onClick: () => setExpanded(value => !value),
-    }, expanded ? t('Show less') : t('Show all ({count} lines)', { count: clipped.lines })) : null)
+    }, expanded ? t('Show less') : t('Show all {count} lines', { count: clipped.lines })) : null)
 }
 
 export function formatToolDuration(block, phase) {

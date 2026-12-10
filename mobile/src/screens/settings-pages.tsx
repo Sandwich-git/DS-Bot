@@ -471,7 +471,7 @@ export function Connectors({ navigation, route }: any) {
                 {item.state === 'needs-client' && !hasPending ? (
                   <View style={{ borderTopWidth: StyleSheet.hairlineWidth, borderTopColor: p.line, paddingHorizontal: 16, paddingVertical: 10, gap: 8 }}>
                     <LabeledInput label={t('Client ID')} style={[typeScale.settingsRow, styles.field, { color: p.ink, borderColor: p.line }]} value={draft.id} onChangeText={v => setDraft({ id: v })} placeholder={t('Client ID')} placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} />
-                    <LabeledInput label={t('Client secret (optional)')} style={[typeScale.settingsRow, styles.field, { color: p.ink, borderColor: p.line }]} value={draft.secret} onChangeText={v => setDraft({ secret: v })} placeholder={t('Client secret (optional)')} placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} secureTextEntry />
+                    <LabeledInput label={t('Client secret')} style={[typeScale.settingsRow, styles.field, { color: p.ink, borderColor: p.line }]} value={draft.secret} onChangeText={v => setDraft({ secret: v })} placeholder={t('Optional')} placeholderTextColor={p.ink3} autoCapitalize="none" autoCorrect={false} secureTextEntry />
                     <View style={{ flexDirection: 'row', gap: 14, alignItems: 'center', justifyContent: 'flex-end' }}>
                       <Pressable disabled={disabled} onPress={() => void run(item.id, call('connector-cancel', { id: item.id }))}>
                         <Text style={{ color: p.ink2 }}>{t('Cancel')}</Text>

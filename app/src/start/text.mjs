@@ -136,9 +136,9 @@ export const TEXT = {
     'note.copyLater': '也可以在 设置 → 通用 → 位置 里复制。',
     'note.copyAgain': '以后可以在 设置 → 通用 → 位置 里复制。',
     // foot
-    'foot.place.drive': '数据放在 {drive} 盘（剩 {free}）',
+    'foot.place.drive': '数据放在 {drive} 盘，剩 {free}',
     'foot.place.driveOnly': '数据放在 {drive} 盘',
-    'foot.place.path': '数据放在 {path}（剩 {free}）',
+    'foot.place.path': '数据放在 {path}，剩 {free}',
     'foot.place.pathOnly': '数据放在 {path}',
     // status
     'status.track': '启动进度',
@@ -511,9 +511,9 @@ export const TEXT = {
     'note.copyLater': '也可以在 設定 → 通用 → 位置 裡複製。',
     'note.copyAgain': '以後可以在 設定 → 通用 → 位置 裡複製。',
     // foot
-    'foot.place.drive': '資料放在 {drive} 槽（剩 {free}）',
+    'foot.place.drive': '資料放在 {drive} 槽，剩 {free}',
     'foot.place.driveOnly': '資料放在 {drive} 槽',
-    'foot.place.path': '資料放在 {path}（剩 {free}）',
+    'foot.place.path': '資料放在 {path}，剩 {free}',
     'foot.place.pathOnly': '資料放在 {path}',
     // status
     'status.track': '啟動進度',

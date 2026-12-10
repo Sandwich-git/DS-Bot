@@ -193,7 +193,7 @@ const SAMPLE_VIEW = {
       status: 'ready', builtin: true, removable: false, supportsPerBot: false, toolPrefixes: ['read_browser'],
     },
     {
-      id: 'builtin:refs', name: 'Playwright (Refs)', description: 'Click by ref',
+      id: 'builtin:refs', name: 'Playwright Refs', description: 'Click by ref',
       category: 'browser', slot: 'browser', kind: 'builtin', installed: true, enabled: false, active: false,
       status: 'inactive', builtin: true, removable: false, supportsPerBot: false, toolPrefixes: ['browser_open'],
     },
@@ -228,7 +228,7 @@ test('PluginsPage renders borderless tiles with switch knobs, switches browser s
   // Browser Control Stage & tiles render official marks; inactive tiles start without data-active.
   const stage = findAll(tree, n => n.type === 'div' && n.props?.className === 'bt-plg-stage')[0]
   assert.ok(stage)
-  const refsTileBefore = findAll(tree, n => n.type === 'div' && n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright (Refs)'))[0]
+  const refsTileBefore = findAll(tree, n => n.type === 'div' && n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright Refs'))[0]
   assert.ok(refsTileBefore)
   assert.equal(refsTileBefore.props['data-active'], undefined)
 
@@ -237,7 +237,7 @@ test('PluginsPage renders borderless tiles with switch knobs, switches browser s
   assert.ok(generalSwitch)
   assert.ok(findAll(generalSwitch, n => n.type === 'span' && n.props?.className === 'bt-switch-knob').length === 1)
 
-  // Click "Use" on Playwright (Refs) → stage switches to Playwright emerald and plays activation sweep.
+  // Click "Use" on Playwright Refs → stage switches to Playwright emerald and plays activation sweep.
   const useBtn = findAll(tree, n => n.type === 'button' && textOf(n) === 'Use')[0]
   useBtn.props.onClick()
   await flush()
@@ -250,7 +250,7 @@ test('PluginsPage renders borderless tiles with switch knobs, switches browser s
   assert.ok(stageAfter)
   assert.match(textOf(stageAfter), /browser:\/\/playwright\/refs/)
   assert.equal(stageAfter.props['data-fresh'], '')
-  const refsTileAfter = findAll(tree, n => n.type === 'div' && n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright (Refs)'))[0]
+  const refsTileAfter = findAll(tree, n => n.type === 'div' && n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright Refs'))[0]
   assert.equal(refsTileAfter.props['data-active'], '')
   assert.equal(refsTileAfter.props['data-fresh'], '')
 
@@ -260,7 +260,7 @@ test('PluginsPage renders borderless tiles with switch knobs, switches browser s
   await flush()
   tree = draw()
   tree = draw()
-  const refsTileDeactivated = findAll(tree, n => n.type === 'div' && n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright (Refs)'))[0]
+  const refsTileDeactivated = findAll(tree, n => n.type === 'div' && n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright Refs'))[0]
   assert.equal(refsTileDeactivated.props['data-active'], undefined)
   assert.equal(refsTileDeactivated.props['data-fresh'], undefined)
 
@@ -738,7 +738,7 @@ test('PluginsPage labels external browser plugins as External window and shows B
   assert.ok(egoTile)
   assert.ok(findAll(egoTile, n => n.type === 'span' && n.props?.className === 'bt-tag' && textOf(n) === 'External window').length === 1)
 
-  const refsTile = findAll(tree, n => n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright (Refs)'))[0]
+  const refsTile = findAll(tree, n => n.props?.className === 'bt-plg-tile' && textOf(n).includes('Playwright Refs'))[0]
   assert.ok(refsTile)
   assert.equal(findAll(refsTile, n => n.type === 'span' && n.props?.className === 'bt-tag' && textOf(n) === 'External window').length, 0)
 
@@ -748,10 +748,10 @@ test('PluginsPage labels external browser plugins as External window and shows B
   assert.match(textOf(tree), /Browser window/)
   assert.match(textOf(tree), /External window/)
 
-  // Navigate back and open Playwright (Refs) details -> Browser window: Sidebar browser
+  // Navigate back and open Playwright Refs details -> Browser window: Sidebar browser
   findAll(tree, n => n.type === 'button' && n.props?.['aria-label'] === 'Back')[0].props.onClick()
   tree = draw()
-  const refsMain = findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-plg-main' && textOf(n).includes('Playwright (Refs)'))[0]
+  const refsMain = findAll(tree, n => n.type === 'button' && n.props?.className === 'bt-plg-main' && textOf(n).includes('Playwright Refs'))[0]
   refsMain.props.onClick()
   tree = draw()
   assert.match(textOf(tree), /Browser window/)
