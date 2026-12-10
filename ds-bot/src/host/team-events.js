@@ -1,4 +1,4 @@
-// The team event bus: an append-only journal of what happens to the team's works, plus a
+﻿// The team event bus: an append-only journal of what happens to the team's works, plus a
 // liveness guard that speaks up when a running work stops moving.
 //
 // It only appends its own two tables and never settles, pauses, stops or requeues a work.
@@ -606,7 +606,7 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'team_board',
-    description: 'Every work the team is doing right now as one board: what runs, what waits, what is held or stuck, who asked for it. Main Bots only.',
+    description: 'Every live work: running, waiting, held, stuck, and who asked. Main Bots only.',
     parameters: {},
     output,
     async execute(_args, exec) {
@@ -666,12 +666,12 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'team_events',
-    description: 'Read the team event journal forward from a cursor: work queued, started, waiting, paused, done, failed, stopped, stalled, orphaned, escalated, reported. Main Bots only.',
+    description: 'Read the team event journal forward from a cursor. Main Bots only.',
     parameters: {
-      since: { type: 'integer', description: 'Return events after this seq; omit or 0 for everything that is kept' },
-      kind: { type: 'string', enum: WORK_EVENT_KINDS, description: 'Only this event kind' },
-      bot: { type: 'string', description: 'Only events of this Bot, by name or id' },
-      limit: { type: 'integer', description: 'How many events to return, 1 to 200 (default 50)' },
+      since: { type: 'integer', description: 'After this seq; 0 for all' },
+      kind: { type: 'string', description: 'Only this kind' },
+      bot: { type: 'string', description: 'Only this Bot' },
+      limit: { type: 'integer', description: '1-200, default 50' },
     },
     output,
     async execute(args, exec) {
@@ -719,12 +719,11 @@ export function install(rt) {
 
   rt.teamTools.push(defineTool({
     name: 'team_report_work',
-    description: 'Report where the work you are doing stands, in one line: working, blocked, or done. Counts as progress and resets the team check-in timer.',
+    description: 'Report where your work stands in one line. Counts as progress.',
     parameters: {
-      work_ref: { type: 'string', required: true, description: 'The work reference shown to you (W12) or its id' },
+      work_ref: { type: 'string', required: true, description: 'Work ref (W12) or id' },
       status: { type: 'string', required: true, enum: REPORT_STATUSES, description: 'working, blocked or done' },
-      note: { type: 'string', description: 'One line on where it stands' },
-      blocker: { type: 'string', description: 'blocked: what or who is in the way' },
+      note: { type: 'string', description: 'One line; when blocked, what or who is in the way' },
     },
     output,
     async execute(args, exec) {
@@ -742,7 +741,8 @@ export function install(rt) {
       const at = now()
       const guard = db.getWorkGuard(work.workId) ?? emptyGuard(work, at)
       const note = typeof args?.note === 'string' ? args.note.trim().slice(0, 300) : ''
-      const blocker = typeof args?.blocker === 'string' ? args.blocker.trim().slice(0, 300) : ''
+      // One line carries the blocker too: when it is blocked, that sentence is what is in the way.
+      const blocker = status === 'blocked' ? note : ''
       const next = {
         ...guard,
         reportedAt: at,
